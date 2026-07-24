@@ -197,3 +197,90 @@ button:focus-visible {
     outline-offset: 2px;
     border-radius: 8px;
 }
+
+/* ============================ */
+/*     Responsive / Móvil       */
+/* ============================ */
+
+/* Contenedor raíz con padding adaptativo + safe-area (notch) */
+.app-shell {
+    min-height: 100vh;
+    background: #f1f5f9;
+    padding: 24px;
+    padding-left: max(24px, env(safe-area-inset-left));
+    padding-right: max(24px, env(safe-area-inset-right));
+    padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+
+/* Header adaptable */
+.app-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+    .app-header h1 {
+        font-size: clamp(18px, 5vw, 24px);
+        line-height: 1.2;
+        margin: 0;
+    }
+
+/* Grid de inicio: 2 columnas en escritorio, 1 en móvil (automático) */
+.home-grid {
+    display: grid;
+    gap: 16px;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    margin-top: 24px;
+}
+
+/* Botones Wallet / compartir */
+.wallet-buttons {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+    .app-shell {
+        padding: 16px;
+    }
+
+    .card {
+        padding: 1rem;
+        border-radius: .85rem;
+    }
+
+    .home-grid {
+        gap: 12px;
+        margin-top: 16px;
+    }
+
+    /* Botones a ancho completo con buena zona táctil */
+    .btn, .btn-outline {
+        width: 100%;
+        min-height: 44px;
+        padding: .7rem 1rem;
+    }
+
+    /* ...salvo los que van en barras horizontales */
+    .video-controls .btn,
+    .video-controls .btn-outline {
+        width: auto;
+    }
+
+    /* Inputs a 16px evita el zoom automático de iOS al enfocar */
+    input, select {
+        font-size: 16px;
+    }
+
+    .video-controls {
+        flex-wrap: wrap;
+        justify-content: center;
+    }
+
+    .wallet-buttons .btn,
+    .wallet-buttons .btn-outline {
+        width: 100%;
+    }
+}

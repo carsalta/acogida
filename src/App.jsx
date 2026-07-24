@@ -1,10 +1,10 @@
-
 // src/App.jsx
 import React, { useMemo, useState, useEffect } from 'react';
 import Stepper from './components/Stepper';
 import VideoGate from './components/VideoGate';
 import Quiz from './components/Quiz';
 import Verify from './pages/Verify';
+import WalletButtons from './components/WalletButtons';
 import { getContent } from './i18n';
 import { buildCertificate } from './lib/certificates';
 import { v4 as uuidv4 } from 'uuid';
@@ -14,6 +14,7 @@ import { ensureAdmin } from './lib/admin';
 import { getEnabledLangs, LANG_LABEL } from './lib/langs';
 import { checkRemote, upsertRemote } from './lib/registry.remote';
 import { sendMail, blobToBase64 } from './lib/email';
+import { addToAppleWallet, addToGoogleWallet, sharePDF, getWalletButtons } from './lib/wallet';
 import PolicyGate from './components/PolicyGate.jsx';
 
 const CERT_LOGO_URL = import.meta.env.BASE_URL + 'brand/logo-global.png';
@@ -64,9 +65,11 @@ export default function App() {
     // Pasarelas
     const [policyOk, setPolicyOk] = useState(false);
     const [privacyOk, setPrivacyOk] = useState(false);
-
     // ✅ Check extra (salud + tarjeta identificativa)
     const [ackExtra, setAckExtra] = useState(false);
+
+    const [certificateBlob, setCertificateBlob] = useState(null);
+    const [certificateId, setCertificateId] = useState(null);
 
     // Exención
     const [existingRecord, setExistingRecord] = useState(null);
@@ -96,7 +99,7 @@ export default function App() {
     // Contenidos base por idioma
     const c = useMemo(() => getContent(lang), [lang]);
 
-    // ✅ Parche UI ES: “Contrata” → “Colaborador”
+    // ✅ Parche UI ES: "Contrata" → "Colaborador"
     const cc = useMemo(() => {
         if (lang !== 'es' || !c) return c;
         try {
@@ -149,9 +152,9 @@ export default function App() {
     const startType = (t) => { setType(t); setRoute('form'); setExistingRecord(null); setAckExtra(false); };
 
     async function downloadExistingCertificate(record) {
-        const id = record?.certId ?? uuidv4();
+        const id = record?.certId ?? uuidv4().replace(/-/g, '');
         const issue = record?.issueISO ? new Date(record.issueISO) : new Date();
-        const expiry = record?.expiryISO ? new Date(record.expiryISO) : (() => { const d = new Date(issue); d.setMonth(d.getMonth() + 36); return d; })();
+        const expiry = record?.expiryISO ? new Date(record.expiryISO) : (() => { const d = new Date(issue); d.setMonth(d.getMonth() + 12); return d; })();
         const verifyUrl = `${location.origin}${location.pathname}?id=${id}`;
 
         const blob = await buildCertificate({
@@ -192,7 +195,7 @@ export default function App() {
             }
         } catch (e) { console.error('sendMail (exemption) error', e); }
 
-        setRoute('done');
+        setCertificateBlob(blob); setCertificateId(id); setRoute("done");
         try { localStorage.removeItem('participant'); } catch { }
     }
 
@@ -236,8 +239,8 @@ export default function App() {
         setParticipant(data);
         localStorage.setItem('participant', JSON.stringify(data));
 
-        // Exención
-        const validityMonths = cfg?.registry?.months ?? 36;
+        // Exención — Visitas: 1 año. Contratas: lo que diga config (o 12 por defecto)
+        const validityMonths = (type === 'visita') ? 12 : (cfg?.registry?.months ?? 12);
         const apiBase = cfg?.registry?.apiBase;
         const apiKey = cfg?.registry?.apiKey;
         try {
@@ -256,9 +259,12 @@ export default function App() {
         if (generating) return;
         setGenerating(true);
         try {
-            const id = uuidv4();
+            // ✅ ID sin guiones (p.ej. 8834bef8a8d14a06ae8cf1a39a610d59)
+            const id = uuidv4().replace(/-/g, '');
             const issue = new Date();
-            const expiry = new Date(issue); expiry.setMonth(expiry.getMonth() + 36);
+            // ✅ Visitas: 1 año. Contratas: lo que diga config (o 12 por defecto)
+            const validityMonths = (type === 'visita') ? 12 : (cfg?.registry?.months ?? 12);
+            const expiry = new Date(issue); expiry.setMonth(expiry.getMonth() + validityMonths);
             const verifyUrl = `${location.origin}${location.pathname}?id=${id}`;
 
             const certs = JSON.parse(localStorage.getItem('certs') ?? '[]');
@@ -300,6 +306,7 @@ export default function App() {
                         })
                         .catch((e) => console.error('sendMail error', e));
                 }
+
                 if (cfg?.registry?.apiBase) {
                     upsertRemote({
                         apiBase: cfg.registry.apiBase,
@@ -320,7 +327,7 @@ export default function App() {
                 }
             } catch (err) { console.error(err); }
 
-            setRoute('done');
+            setCertificateBlob(blob); setCertificateId(id); setRoute("done");
             try { localStorage.removeItem('participant'); } catch { }
         } finally { setGenerating(false); }
     };
@@ -357,10 +364,10 @@ export default function App() {
 
     if (route === 'verify') {
         return (
-            <div style={{ minHeight: '100vh', background: '#f1f5f9', padding: 24 }}>
-                <header style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+            <div className="app-shell">
+                <header className="app-header" style={{ marginBottom: 16 }}>
                     {brandLogo && <img src={brandLogo} alt={brand?.name ?? 'Logo'} style={{ height: 32, width: 'auto', borderRadius: 4, objectFit: 'contain' }} />}
-                    <h1 style={{ fontSize: 24, fontWeight: 700 }}>{brand?.name ?? cc.title ?? 'Inducción'}</h1>
+                    <h1>{brand?.name ?? cc.title ?? 'Inducción'}</h1>
                     <LangPicker lang={lang} setLang={setLang} langs={enabledLangs} />
                     <AdminBtn onClick={async () => { const ok = await ensureAdmin(); if (ok) setRoute('admin'); }} />
                 </header>
@@ -378,10 +385,10 @@ export default function App() {
     }
 
     return (
-        <div style={{ minHeight: '100vh', background: '#f1f5f9', padding: 24 }}>
-            <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <div className="app-shell">
+            <header className="app-header">
                 {brandLogo && <img src={brandLogo} alt={brand?.name ?? 'Logo'} style={{ height: 32, width: 'auto', borderRadius: 4, objectFit: 'contain' }} />}
-                <h1 style={{ fontSize: 24, fontWeight: 700 }}>{brand?.name ?? cc.title ?? 'Inducción'}</h1>
+                <h1>{brand?.name ?? cc.title ?? 'Inducción'}</h1>
                 <LangPicker lang={lang} setLang={setLang} langs={enabledLangs} />
                 <SitePicker cfg={cfg} site={site} setSite={setSite} />
                 <AdminBtn onClick={async () => { const ok = await ensureAdmin(); if (ok) setRoute('admin'); }} />
@@ -397,14 +404,13 @@ export default function App() {
             </div>
 
             {route === 'home' && (
-                <div style={{ display: 'grid', gap: 16, gridTemplateColumns: '1fr 1fr', marginTop: 24 }}>
+                <div className="home-grid">
                     <section className="card">
                         <span className="badge">{cc.visitBadge}</span>
                         <h3 style={{ fontSize: 20, fontWeight: 600, marginTop: 8 }}>{cc.visitTitle}</h3>
                         <p style={{ color: '#475569' }}>{cc.visitDesc}</p>
                         <button className="btn" style={{ marginTop: 12 }} onClick={() => startType('visita')}>{cc.visitBtn}</button>
                     </section>
-
                     <section className="card">
                         <span className="badge">{cc.contractorBadge}</span>
                         <h3 style={{ fontSize: 20, fontWeight: 600, marginTop: 8 }}>{cc.contractorTitle}</h3>
@@ -461,15 +467,12 @@ export default function App() {
                         <Field label={cc.fields.name}>
                             <input name="name" defaultValue={participant?.name ?? ''} className="border rounded" style={{ padding: '8px 12px', width: '100%' }} required />
                         </Field>
-
                         <Field label={cc.fields.id}>
                             <input name="idDoc" defaultValue={participant?.idDoc ?? ''} className="border rounded" style={{ padding: '8px 12px', width: '100%' }} required />
                         </Field>
-
                         <Field label={cc.fields.company}>
                             <input name="company" defaultValue={participant?.company ?? ''} className="border rounded" style={{ padding: '8px 12px', width: '100%' }} required />
                         </Field>
-
                         <Field label={cc.fields.email}>
                             <input type="email" name="email" defaultValue={participant?.email ?? ''} className="border rounded" style={{ padding: '8px 12px', width: '100%' }} required />
                         </Field>
@@ -548,7 +551,6 @@ export default function App() {
                 <div className="card" style={{ marginTop: 24 }}>
                     <h3 style={{ fontSize: 20, fontWeight: 600, marginBottom: 8 }}>{cc.videoTitle?.[type]}</h3>
                     <p style={{ color: '#475569', marginBottom: 12 }}>{cc.mustWatch}</p>
-
                     {/* 👇 Pasamos MP4 alternativo para móvil */}
                     <VideoGate
                         src={videoUrl}
@@ -558,7 +560,6 @@ export default function App() {
                         allowSubtitles={!!cfg.allowSubtitles}
                         onDone={onVideoFinished}
                     />
-
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12 }}>
                         <button className="btn btn-outline" onClick={() => setRoute('form')}>← {lang === 'es' ? 'Atrás' : 'Back'}</button>
                         <span style={{ fontSize: 14, color: '#64748b' }}>
@@ -586,6 +587,19 @@ export default function App() {
                 <div className="card" style={{ marginTop: 24 }}>
                     <p style={{ fontSize: 18 }}>{cc.done}</p>
                     <p style={{ color: '#475569' }}>{cc.verifyHint}</p>
+
+                    {/* ✅ Botones de compartir / Wallet (visibles en móvil) */}
+                    {certificateBlob && (
+                        <div style={{ marginTop: 12 }}>
+                            <WalletButtons
+                                blob={certificateBlob}
+                                fileName={`certificado-${certificateId}.pdf`}
+                                lang={lang}
+                                walletCfg={cfg?.wallet}
+                            />
+                        </div>
+                    )}
+
                     <button className="btn" style={{ marginTop: 12 }} onClick={() => { setRoute('home'); setType(null); }}>
                         {cc.finish ?? (lang === 'es' ? 'Finalizar' : 'Finish')}
                     </button>
