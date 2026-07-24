@@ -1,7 +1,24 @@
-
 // src/components/VideoGate.jsx
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { logEvent } from '../lib/analytics';
+
+// ---------- Detección de plataforma ----------
+const isIOS = typeof navigator !== 'undefined' &&
+    (/iPad|iPhone|iPod/.test(navigator.userAgent || '') ||
+     (/Macintosh/.test(navigator.userAgent || '') && 'ontouchend' in document));
+
+// Intenta poner un elemento en pantalla completa con todos los prefijos
+function requestFS(el) {
+    if (!el) return false;
+    const fn = el.requestFullscreen
+        || el.webkitRequestFullscreen
+        || el.webkitEnterFullscreen   // iOS <video>
+        || el.msRequestFullscreen;
+    if (fn) {
+        try { fn.call(el); return true; } catch { /* ignore */ }
+    }
+    return false;
+}
 
 // ---------- Helpers YouTube ----------
 function getYouTubeId(url = '') {
@@ -50,7 +67,9 @@ export default function VideoGate({
     const [ytPlaying, setYtPlaying] = useState(false);
     const [ytEnded, setYtEnded] = useState(false);
     const [ytCaptions, setYtCaptions] = useState(!!allowSubtitles);
+
     const uiLang = (navigator.language || 'es').slice(0, 2);
+
     const playerDomId = useMemo(
         () => 'yt-' + Math.random().toString(36).slice(2),
         [youTubeId]
@@ -67,7 +86,7 @@ export default function VideoGate({
             ytPlayerRef.current = new YT.Player(playerDomId, {
                 videoId: youTubeId,
                 playerVars: {
-                    controls: 0, // sin UI de YouTube
+                    controls: 0,          // sin UI de YouTube
                     modestbranding: 1,
                     rel: 0,
                     disablekb: 1,
@@ -121,10 +140,13 @@ export default function VideoGate({
     };
 
     const ytFullscreen = () => {
-        const el = ytBoxRef.current;
-        if (!el) return;
-        const rfs = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
-        rfs?.call(el);
+        const box = ytBoxRef.current;
+        const iframe = box?.querySelector('iframe');
+        // Intenta primero el iframe, luego la caja
+        if (iframe && requestFS(iframe)) return;
+        if (requestFS(box)) return;
+        // Si nada funcionó (iOS con controles ocultos), avisamos suavemente
+        // Gira el móvil para verlo más grande.
     };
 
     if (isYouTube) {
@@ -139,34 +161,40 @@ export default function VideoGate({
                             aria-label="YouTube player"
                             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
                         />
+
+                        {/* ✅ Tapa el título/nombre que YouTube muestra arriba */}
+                        <div className="yt-title-cover" aria-hidden="true" />
+
                         {/* Overlay inicial para reproducir (evita clicar en el iframe) */}
                         {!ytPlaying && (
                             <div
                                 style={{
                                     position: 'absolute', inset: 0,
                                     display: 'grid', placeItems: 'center',
-                                    background: 'linear-gradient(transparent, rgba(0,0,0,0.15))'
+                                    background: 'linear-gradient(transparent, rgba(0,0,0,0.15))',
+                                    zIndex: 4
                                 }}
                             >
                                 <button
                                     onClick={ytPlay}
                                     disabled={!ytReady}
                                     className="btn"
-                                    style={{ padding: '12px 20px', fontWeight: 700 }}
+                                    style={{ padding: '12px 20px', fontWeight: 700, width: 'auto' }}
                                     title={ytReady ? 'Reproducir' : 'Cargando…'}
                                 >
                                     ▶ Reproducir
                                 </button>
                             </div>
                         )}
+
                         {/* Escudo anti-clics durante la reproducción */}
                         {ytPlaying && (
-                            <div aria-hidden style={{ position: 'absolute', inset: 0, pointerEvents: 'auto' }} />
+                            <div aria-hidden style={{ position: 'absolute', inset: 0, pointerEvents: 'auto', zIndex: 2 }} />
                         )}
                     </div>
 
                     {/* --------- Controles propios --------- */}
-                    <div className="video-controls" style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'flex-end', marginTop: 8 }}>
+                    <div className="video-controls">
                         <button className="btn btn-outline" onClick={ytToggle}>
                             {ytPlaying ? 'Pausa ⏸' : 'Play ▶'}
                         </button>
@@ -175,10 +203,20 @@ export default function VideoGate({
                                 {ytCaptions ? 'Subtítulos: ON' : 'Subtítulos: OFF'}
                             </button>
                         )}
-                        <button className="btn btn-outline" onClick={ytFullscreen} title="Pantalla completa">
-                            ⛶ Pantalla completa
-                        </button>
+                        {/* En iOS la pantalla completa del embed de YouTube no está soportada
+                            con controles ocultos: ocultamos el botón para no confundir. */}
+                        {!isIOS && (
+                            <button className="btn btn-outline" onClick={ytFullscreen} title="Pantalla completa">
+                                ⛶ Pantalla completa
+                            </button>
+                        )}
                     </div>
+
+                    {isIOS && (
+                        <p style={{ fontSize: 13, color: '#94a3b8', textAlign: 'center', margin: 0 }}>
+                            Gira el móvil para ver el vídeo más grande.
+                        </p>
+                    )}
                 </div>
 
                 {!ytEnded && (
@@ -251,7 +289,9 @@ export default function VideoGate({
 
     const mp4Fullscreen = () => {
         const v = vidRef.current; if (!v) return;
-        (v.requestFullscreen || v.webkitRequestFullscreen || v.msRequestFullscreen)?.call(v);
+        // iOS: usa el fullscreen NATIVO del <video> (sí funciona en iPhone/iPad)
+        if (typeof v.webkitEnterFullscreen === 'function') { v.webkitEnterFullscreen(); return; }
+        requestFS(v);
     };
 
     return (
@@ -280,12 +320,11 @@ export default function VideoGate({
                 </video>
                 {/* Botón de pantalla completa para MP4 (además del nativo) */}
                 <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
-                    <button className="btn btn-outline" onClick={mp4Fullscreen}>
+                    <button className="btn btn-outline" onClick={mp4Fullscreen} style={{ width: 'auto' }}>
                         ⛶ Pantalla completa
                     </button>
                 </div>
             </div>
-
             {!ended && (
                 <p style={{ fontSize: 14, color: '#475569' }}>
                     Reproduce el vídeo completo para continuar.

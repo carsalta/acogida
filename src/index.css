@@ -165,7 +165,7 @@ body {
     }
 }
 
-/* Barra de controles propios (YouTube) — opcional si prefieres CSS en lugar de inline */
+/* Barra de controles propios (YouTube) */
 .video-controls {
     display: flex;
     gap: 8px;
@@ -282,5 +282,119 @@ button:focus-visible {
     .wallet-buttons .btn,
     .wallet-buttons .btn-outline {
         width: 100%;
+    }
+}
+
+/* ============================================================ */
+/*  Stepper (barra de pasos) responsive                         */
+/*  Arregla el paso "4 Certificado" que se salía en móvil       */
+/* ============================================================ */
+.stepper {
+    display: flex;
+    align-items: center;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    gap: 6px;
+    overflow-x: auto; /* por si no cabe, permite deslizar */
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none; /* oculta la barra de scroll (Firefox) */
+}
+
+    .stepper::-webkit-scrollbar {
+        display: none;
+    }
+/* Chrome/Safari */
+
+.stepper-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    color: #94a3b8;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+    .stepper-item.active {
+        color: var(--brand);
+    }
+
+    .stepper-item.done {
+        color: #0f172a;
+    }
+
+.stepper-dot {
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #e2e8f0;
+    color: #64748b;
+    font-size: 14px;
+    flex: 0 0 auto;
+}
+
+.stepper-item.active .stepper-dot {
+    background: var(--brand);
+    color: #fff;
+}
+
+.stepper-item.done .stepper-dot {
+    background: #cbd5e1;
+    color: #0f172a;
+}
+
+.stepper-line {
+    width: 24px;
+    height: 2px;
+    background: #e2e8f0;
+    flex: 0 0 auto;
+}
+
+@media (max-width: 640px) {
+    .stepper {
+        gap: 2px;
+    }
+
+    .stepper-item {
+        gap: 4px;
+        font-size: 13px;
+    }
+
+    .stepper-dot {
+        width: 22px;
+        height: 22px;
+        font-size: 12px;
+    }
+
+    .stepper-label {
+        font-size: 12px;
+    }
+
+    .stepper-line {
+        width: 8px;
+    }
+}
+
+/* ============================================================ */
+/*  Overlay para tapar el título/nombre del vídeo de YouTube    */
+/* ============================================================ */
+.yt-title-cover {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 64px;
+    background: #000; /* tapa el nombre que muestra YouTube arriba */
+    pointer-events: none; /* deja pasar los clics */
+    z-index: 3;
+}
+
+@media (max-width: 640px) {
+    .yt-title-cover {
+        height: 52px;
     }
 }
