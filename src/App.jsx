@@ -13,9 +13,6 @@ import Admin from './admin/Admin';
 import { ensureAdmin } from './lib/admin';
 import { getEnabledLangs, LANG_LABEL } from './lib/langs';
 import { checkRemote, upsertRemote } from './lib/registry.remote';
-import { sendMail, blobToBase64 } from './lib/email';
-import { addToAppleWallet, addToGoogleWallet, sharePDF, getWalletButtons } from './lib/wallet';
-import PolicyGate from './components/PolicyGate.jsx';
 
 const CERT_LOGO_URL = import.meta.env.BASE_URL + 'brand/logo-global.png';
 
@@ -65,7 +62,7 @@ export default function App() {
     // Pasarelas
     const [policyOk, setPolicyOk] = useState(false);
     const [privacyOk, setPrivacyOk] = useState(false);
-    // ✅ Check extra (salud + tarjeta identificativa)
+    // Check extra (salud + tarjeta identificativa)
     const [ackExtra, setAckExtra] = useState(false);
 
     const [certificateBlob, setCertificateBlob] = useState(null);
@@ -99,7 +96,7 @@ export default function App() {
     // Contenidos base por idioma
     const c = useMemo(() => getContent(lang), [lang]);
 
-    // ✅ Parche UI ES: "Contrata" → "Colaborador"
+    // Parche UI ES: "Contrata" → "Colaborador"
     const cc = useMemo(() => {
         if (lang !== 'es' || !c) return c;
         try {
@@ -177,24 +174,6 @@ export default function App() {
         a.click();
         URL.revokeObjectURL(url);
 
-        try {
-            if (cfg?.mail?.enabled) {
-                const b64 = await blobToBase64(blob);
-                const subj =
-                    lang === 'es' ? 'Certificado de Inducción' :
-                        lang === 'pt' ? 'Certificado de Instruções de Segurança' :
-                            lang === 'fr' ? 'Certificat de Sécurité' :
-                                lang === 'de' ? 'Sicherheitszertifikat' : 'Induction Certificate';
-                const html = `<p>${lang === 'es' ? 'Adjuntamos su certificado de inducción.' : 'Please find attached your induction certificate.'}</p>`;
-                sendMail({
-                    apiBase: cfg?.mail?.apiBase, apiKey: cfg?.mail?.apiKey,
-                    to: participant?.email ?? record?.email, cc: cfg?.mail?.cc ?? [],
-                    subject: subj, html,
-                    attachment: { name: `certificado-${id}.pdf`, mime: 'application/pdf', contentBase64: b64 }
-                }).catch(() => { });
-            }
-        } catch (e) { console.error('sendMail (exemption) error', e); }
-
         setCertificateBlob(blob); setCertificateId(id); setRoute("done");
         try { localStorage.removeItem('participant'); } catch { }
     }
@@ -210,6 +189,12 @@ export default function App() {
         };
         if (!data.name || !data.idDoc || !data.company || !data.email) {
             alert(lang === 'es' ? 'Completa todos los campos' : 'Fill all fields');
+            return;
+        }
+        // Validación básica del formato de email
+        const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email);
+        if (!emailOk) {
+            alert(lang === 'es' ? 'Introduce un email válido' : 'Enter a valid email');
             return;
         }
 
@@ -259,10 +244,10 @@ export default function App() {
         if (generating) return;
         setGenerating(true);
         try {
-            // ✅ ID sin guiones (p.ej. 8834bef8a8d14a06ae8cf1a39a610d59)
+            // ID sin guiones (p.ej. 8834bef8a8d14a06ae8cf1a39a610d59)
             const id = uuidv4().replace(/-/g, '');
             const issue = new Date();
-            // ✅ Visitas: 1 año. Contratas: lo que diga config (o 12 por defecto)
+            // Visitas: 1 año. Contratas: lo que diga config (o 12 por defecto)
             const validityMonths = (type === 'visita') ? 12 : (cfg?.registry?.months ?? 12);
             const expiry = new Date(issue); expiry.setMonth(expiry.getMonth() + validityMonths);
             const verifyUrl = `${location.origin}${location.pathname}?id=${id}`;
@@ -284,29 +269,14 @@ export default function App() {
                 logoUrl: CERT_LOGO_URL
             });
 
+            // Descarga local del PDF
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url; a.download = `certificado-${id}.pdf`; a.click();
             URL.revokeObjectURL(url);
 
+            // Registro remoto (Google Apps Script)
             try {
-                if (cfg?.mail?.enabled) {
-                    blobToBase64(blob)
-                        .then((b64) => {
-                            const subj =
-                                lang === 'es' ? 'Certificado de Inducción' :
-                                    lang === 'pt' ? 'Certificado de Instruções de Segurança' :
-                                        lang === 'fr' ? 'Certificat de Sécurité' :
-                                            lang === 'de' ? 'Sicherheitszertifikat' : 'Induction Certificate';
-                            const html = `<p>${lang === 'es' ? 'Adjuntamos su certificado de inducción.' : 'Please find attached your induction certificate.'}</p>`;
-                            return sendMail({
-                                apiBase: cfg?.mail?.apiBase, apiKey: cfg?.mail?.apiKey, to: participant.email, cc: cfg?.mail?.cc ?? [],
-                                subject: subj, html, attachment: { name: `certificado-${id}.pdf`, mime: 'application/pdf', contentBase64: b64 }
-                            });
-                        })
-                        .catch((e) => console.error('sendMail error', e));
-                }
-
                 if (cfg?.registry?.apiBase) {
                     upsertRemote({
                         apiBase: cfg.registry.apiBase,
@@ -448,7 +418,7 @@ export default function App() {
                                 <button className="btn btn-outline" onClick={() => { setExistingRecord(null); setRoute('video'); }}>
                                     {lang === 'es' ? 'Continuar igualmente' : 'Continue anyway'}
                                 </button>
-                                <button className="btn btn-outline" onClick={() => { setExistingRecord(null); /* editar campos */ }}>
+                                <button className="btn btn-outline" onClick={() => { setExistingRecord(null); }}>
                                     {lang === 'es' ? 'Cambiar datos' : 'Change data'}
                                 </button>
                             </div>
@@ -521,15 +491,19 @@ export default function App() {
 
                         {/* Política */}
                         {policyUrlAbs && (
-                            <PolicyGate
-                                title={policyTitle}
-                                url={policyUrlAbs}
-                                mustScroll={!!policyCfg?.mustScroll}
-                                mustAcknowledge={!!policyCfg?.mustAcknowledge}
-                                labels={cc.policy}
-                                isKiosk={kiosk}
-                                onStatusChange={(ok) => setPolicyOk(ok)}
-                            />
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                                <button
+                                    type="button"
+                                    className="btn btn-outline"
+                                    onClick={() => window.open(policyUrlAbs, '_blank', 'noopener,noreferrer')}
+                                >
+                                    {lang === 'es' ? 'Abrir política' : 'Open policy'}
+                                </button>
+                                <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                    <input type="checkbox" checked={policyOk} onChange={(e) => setPolicyOk(e.target.checked)} />
+                                    <span>{policyTitle}</span>
+                                </label>
+                            </div>
                         )}
 
                         <button
@@ -551,7 +525,6 @@ export default function App() {
                 <div className="card" style={{ marginTop: 24 }}>
                     <h3 style={{ fontSize: 20, fontWeight: 600, marginBottom: 8 }}>{cc.videoTitle?.[type]}</h3>
                     <p style={{ color: '#475569', marginBottom: 12 }}>{cc.mustWatch}</p>
-                    {/* 👇 Pasamos MP4 alternativo para móvil */}
                     <VideoGate
                         src={videoUrl}
                         mobileSrc={mobileVideoUrl}
@@ -588,7 +561,7 @@ export default function App() {
                     <p style={{ fontSize: 18 }}>{cc.done}</p>
                     <p style={{ color: '#475569' }}>{cc.verifyHint}</p>
 
-                    {/* ✅ Botones de compartir / Wallet (visibles en móvil) */}
+                    {/* Botones de compartir / Wallet (visibles en móvil) */}
                     {certificateBlob && (
                         <div style={{ marginTop: 12 }}>
                             <WalletButtons

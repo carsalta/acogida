@@ -162,8 +162,6 @@ export default function VideoGate({
                             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
                         />
 
-                        {/* ✅ Tapa el título/nombre que YouTube muestra arriba */}
-                        <div className="yt-title-cover" aria-hidden="true" />
 
                         {/* Overlay inicial para reproducir (evita clicar en el iframe) */}
                         {!ytPlaying && (

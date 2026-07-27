@@ -1,47 +1,56 @@
-﻿
-// src/main.jsx
+﻿// src/main.jsx
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
-import ErrorBoundary from './components/ErrorBoundary.jsx';
 import './index.css';
 
-// Registra el Service Worker solo en producción
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-        const swUrl = import.meta.env.BASE_URL + 'sw.js'; // e.g. /acogida/sw.js
-
-        navigator.serviceWorker.register(swUrl)
-            .then((reg) => {
-                // (Opcional) Forzar comprobación inmediata de actualizaciones del SW
-                if (typeof reg.update === 'function') reg.update();
-
-                // 🔔 Si el SW nos avisa de nueva versión, recargamos la página
-                navigator.serviceWorker.addEventListener('message', (evt) => {
-                    if (evt?.data?.type === 'NEW_VERSION') {
-                        window.location.reload();
-                    }
-                });
-
-                // 🔔 Si cambia el controlador (nuevo SW toma control), recarga una sola vez
-                navigator.serviceWorker.addEventListener('controllerchange', () => {
-                    if (!window.__reloadedBySW) {
-                        window.__reloadedBySW = true;
-                        window.location.reload();
-                    }
-                });
-            })
-            .catch(() => {
-                // Puedes loguear si quieres: console.warn('[SW] register error', err);
-            });
-    });
+// -------- ErrorBoundary: captura errores de render --------
+class ErrorBoundary extends React.Component {
+    constructor(props) {
+        super(props);
+        this.state = { hasError: false };
+    }
+    static getDerivedStateFromError() {
+        return { hasError: true };
+    }
+    componentDidCatch(error, info) {
+        console.error('Error capturado por ErrorBoundary:', error, info);
+    }
+    render() {
+        if (this.state.hasError) {
+            return (
+                <div style={{ padding: 24, fontFamily: 'system-ui, sans-serif' }}>
+                    <h2>Algo ha ido mal 😕</h2>
+                    <p>Por favor, recarga la página.</p>
+                    <button
+                        onClick={() => window.location.reload()}
+                        style={{
+                            padding: '8px 16px',
+                            borderRadius: 8,
+                            border: 'none',
+                            background: '#0ea5e9',
+                            color: '#fff',
+                            cursor: 'pointer',
+                            fontWeight: 600
+                        }}
+                    >
+                        Reintentar
+                    </button>
+                </div>
+            );
+        }
+        return this.props.children;
+    }
 }
 
-const container = document.getElementById('root');
-createRoot(container).render(
+createRoot(document.getElementById('root')).render(
     <React.StrictMode>
         <ErrorBoundary>
             <App />
         </ErrorBoundary>
     </React.StrictMode>
-)
+);
+
+// ✅ El Service Worker YA se registra en index.html.
+// Aquí lo hemos quitado a propósito para evitar el doble registro
+// (que causaba recargas dobles y problemas de caché en móvil).

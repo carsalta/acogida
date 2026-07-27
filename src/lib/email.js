@@ -1,11 +1,41 @@
+// src/lib/email.js
 
-export async function sendMail({ apiBase, apiKey, to, cc=[], bcc=[], subject, html, attachment }){
-  const url = (apiBase || '').replace(/\/$/, '') + '/sendMail';
-  const res = await fetch(url || (import.meta.env.BASE_URL + 'api/sendMail'), {
-    method: 'POST', headers: { 'Content-Type': 'application/json', ...(apiKey? { 'X-API-KEY': apiKey } : {}) },
-    body: JSON.stringify({ to, cc, bcc, subject, html, attachment })
-  });
-  if (!res.ok){ const t = await res.text().catch(()=>res.statusText); throw new Error('sendMail failed: '+t); }
-  return await res.json().catch(()=>({ ok:true }));
+// Envía el correo con el certificado adjunto.
+// Lanza un error si algo falla (para poder verlo y avisar al usuario).
+export async function sendMail({ apiBase, apiKey, to, cc = [], subject, html, attachment }) {
+    if (!apiBase) throw new Error('Falta apiBase (config.mail.apiBase)');
+    if (!to) throw new Error('Falta el email destinatario');
+
+    const url = apiBase.replace(/\/$/, '') + '/sendMail';
+
+    const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            ...(apiKey ? { 'X-API-KEY': apiKey } : {})
+        },
+        body: JSON.stringify({ to, cc, subject, html, attachment })
+    });
+
+    if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(`Error ${res.status} al enviar el correo: ${text}`);
+    }
+
+    return res.json().catch(() => ({ ok: true }));
 }
-export async function blobToBase64(blob){ const buf=await blob.arrayBuffer(); let binary=''; const bytes=new Uint8Array(buf); const chunk=0x8000; for(let i=0;i<bytes.length;i+=chunk){ binary += String.fromCharCode.apply(null, bytes.subarray(i,i+chunk)); } return btoa(binary); }
+
+// Convierte un Blob (PDF) a base64 por trozos (evita desbordar la pila con ficheros grandes)
+export function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('No se pudo leer el PDF'));
+        reader.onload = () => {
+            const result = reader.result || '';
+            // Quita el prefijo "data:application/pdf;base64,"
+            const base64 = String(result).split(',')[1] || '';
+            resolve(base64);
+        };
+        reader.readAsDataURL(blob);
+    });
+}
