@@ -48,11 +48,29 @@ function isMp4(u) {
     return typeof u === 'string' && /\.mp4($|\?)/i.test(u);
 }
 
-// Estilo de resaltado en ROJO para controles con error
+// Estilos de estado de los controles
 const ERR_STYLE = { border: '1px solid #ef4444', boxShadow: '0 0 0 2px rgba(239,68,68,0.25)', borderRadius: 6 };
 const ERR_TEXT = { color: '#dc2626', fontSize: 13, marginTop: 4 };
-// Estilo VERDE cuando el control está correcto/aceptado
 const OK_STYLE = { border: '1px solid #22c55e', boxShadow: '0 0 0 2px rgba(34,197,94,0.20)', borderRadius: 6, background: '#f0fdf4' };
+
+// Spinner CSS inline reutilizable
+function Spinner({ size = 16, color = '#ffffff' }) {
+    return (
+        <span
+            aria-hidden="true"
+            style={{
+                display: 'inline-block',
+                width: size,
+                height: size,
+                border: `2px solid ${color}`,
+                borderTopColor: 'transparent',
+                borderRadius: '50%',
+                animation: 'acg-spin 0.7s linear infinite',
+                verticalAlign: 'middle'
+            }}
+        />
+    );
+}
 
 export default function App() {
     const { cfg } = useConfig();
@@ -80,11 +98,24 @@ export default function App() {
     const [errors, setErrors] = useState({});
     const clearError = (key) => setErrors((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
 
+    // === NUEVO: estados de carga y error ===
+    const [submitting, setSubmitting] = useState(false);   // comprobando registro en backend
+    const [banner, setBanner] = useState(null);            // { type: 'error'|'info'|'warn', text }
+
     const [certificateBlob, setCertificateBlob] = useState(null);
     const [certificateId, setCertificateId] = useState(null);
 
     // Exención
     const [existingRecord, setExistingRecord] = useState(null);
+
+    // Inyecta la animación del spinner una sola vez
+    useEffect(() => {
+        if (document.getElementById('acg-spin-style')) return;
+        const s = document.createElement('style');
+        s.id = 'acg-spin-style';
+        s.textContent = '@keyframes acg-spin { to { transform: rotate(360deg); } }';
+        document.head.appendChild(s);
+    }, []);
 
     // Init por querystring
     useEffect(() => {
@@ -161,7 +192,10 @@ export default function App() {
     const brand = useMemo(() => (site && cfg?.sites?.[site]?.brand ? cfg.sites[site].brand : cfg?.brand ?? null), [cfg, site]);
     useEffect(() => { if (brand?.primary) document.documentElement.style.setProperty('--brand', brand.primary); }, [brand?.primary]);
 
-    const startType = (t) => { setType(t); setRoute('form'); setExistingRecord(null); setAckExtra(false); setErrors({}); setShowPolicy(false); setPolicyRead(false); };
+    const startType = (t) => {
+        setType(t); setRoute('form'); setExistingRecord(null); setAckExtra(false);
+        setErrors({}); setShowPolicy(false); setPolicyRead(false); setBanner(null);
+    };
 
     async function downloadExistingCertificate(record) {
         const id = record?.certId ?? uuidv4().replace(/-/g, '');
@@ -195,6 +229,7 @@ export default function App() {
 
     const onFormSubmit = async (e) => {
         e.preventDefault();
+        if (submitting) return;
         const f = new FormData(e.target);
         const data = {
             name: f.get('name')?.trim(),
@@ -205,7 +240,7 @@ export default function App() {
 
         const siteCfg = site ? cfg.sites?.[site] : null;
         const policyCfg = siteCfg?.policy ?? cfg?.policy;
-        // url puede ser string o { es, en, ... }: resolvemos si existe política para este idioma
+        // url puede ser string o { es, en, ... }
         const policyUrl =
             typeof policyCfg?.url === 'string'
                 ? policyCfg.url
@@ -227,7 +262,6 @@ export default function App() {
 
         if (Object.keys(newErrors).length > 0) {
             setErrors(newErrors);
-            // Llevamos la vista al primer control con error
             setTimeout(() => {
                 const el = document.querySelector('[data-error="true"]');
                 if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -235,9 +269,8 @@ export default function App() {
             return;
         }
 
-        // Todo correcto: limpiamos errores
         setErrors({});
-
+        setBanner(null);
         setParticipant(data);
         localStorage.setItem('participant', JSON.stringify(data));
 
@@ -245,14 +278,31 @@ export default function App() {
         const validityMonths = (type === 'visita') ? 12 : (cfg?.registry?.months ?? 12);
         const apiBase = cfg?.registry?.apiBase;
         const apiKey = cfg?.registry?.apiKey;
+
+        setSubmitting(true);
         try {
             if (apiBase) {
                 const r = await checkRemote({ apiBase, months: validityMonths, dni: data.idDoc, email: data.email, apiKey });
-                if (r?.found && r?.isValid) { setExistingRecord(r.record); return; }
+                if (r?.found && r?.isValid) {
+                    setExistingRecord(r.record);
+                    setSubmitting(false);
+                    return;
+                }
             }
-        } catch (err) { console.warn('Remote check failed, continue locally', err); }
-
-        setRoute('video');
+            setSubmitting(false);
+            setRoute('video');
+        } catch (err) {
+            console.warn('Remote check failed, continue locally', err);
+            setSubmitting(false);
+            // No bloqueamos al usuario: avisamos y dejamos continuar
+            setBanner({
+                type: 'warn',
+                text: lang === 'es'
+                    ? 'No se ha podido comprobar si ya tienes un certificado (problema de conexión). Puedes continuar con la formación igualmente.'
+                    : 'We could not check if you already have a certificate (connection issue). You can continue with the training anyway.'
+            });
+            setRoute('video');
+        }
     };
 
     const onVideoFinished = () => setRoute('quiz');
@@ -260,11 +310,10 @@ export default function App() {
     const onQuizPassed = async () => {
         if (generating) return;
         setGenerating(true);
+        setBanner(null);
         try {
-            // ID sin guiones (p.ej. 8834bef8a8d14a06ae8cf1a39a610d59)
             const id = uuidv4().replace(/-/g, '');
             const issue = new Date();
-            // Visitas: 1 año. Contratas: lo que diga config (o 12 por defecto)
             const validityMonths = (type === 'visita') ? 12 : (cfg?.registry?.months ?? 12);
             const expiry = new Date(issue); expiry.setMonth(expiry.getMonth() + validityMonths);
             const verifyUrl = `${location.origin}${location.pathname}?id=${id}`;
@@ -286,7 +335,6 @@ export default function App() {
                 logoUrl: CERT_LOGO_URL
             });
 
-            // Descarga local del PDF
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url; a.download = `certificado-${id}.pdf`; a.click();
@@ -310,22 +358,42 @@ export default function App() {
                             expiryDate: expiry.toISOString(),
                             healthBadgeAck: true
                         }
-                    }).catch((e) => console.error('upsertRemote error', e));
+                    }).catch((e) => {
+                        console.error('upsertRemote error', e);
+                        setBanner({
+                            type: 'warn',
+                            text: lang === 'es'
+                                ? 'El certificado se ha generado y descargado, pero no se pudo registrar en el servidor. Guarda tu PDF.'
+                                : 'The certificate was generated and downloaded, but could not be saved on the server. Please keep your PDF.'
+                        });
+                    });
                 }
             } catch (err) { console.error(err); }
 
             setCertificateBlob(blob); setCertificateId(id); setRoute("done");
             try { localStorage.removeItem('participant'); } catch { }
+        } catch (err) {
+            console.error('Error generando el certificado', err);
+            setBanner({
+                type: 'error',
+                text: lang === 'es'
+                    ? 'Ha ocurrido un error al generar el certificado. Inténtalo de nuevo.'
+                    : 'An error occurred while generating the certificate. Please try again.'
+            });
         } finally { setGenerating(false); }
     };
 
-    if (!cfg) return <div style={{ padding: 24 }}>Cargando configuración…</div>;
+    if (!cfg) return (
+        <div style={{ padding: 24, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Spinner size={18} color="#0ea5e9" />
+            <span>Cargando configuración…</span>
+        </div>
+    );
 
     const siteCfg = site ? cfg.sites?.[site] : null;
     const srcCfg = type ? (siteCfg?.videos?.[type]?.[lang] ?? cfg?.videos?.[type]?.[lang]) : '';
     const srcFbk = type ? fallbackVideos?.[type]?.[lang] : '';
 
-    // URL de vídeo principal (desktop) + MP4 para móvil
     const videoUrl = srcCfg ?? srcFbk ?? '';
     const mobileVideoUrl = type
         ? (isMp4(srcCfg) ? srcCfg : (srcFbk || ''))
@@ -334,7 +402,7 @@ export default function App() {
     const subTracks = tracks(type, lang, enabledLangs);
     const brandLogo = brand?.logo ? (brand.logo.startsWith('http') ? brand.logo : abs(brand.logo)) : null;
 
-    // Política (multi-idioma: url puede ser string o { es, en, ... })
+    // Política
     const policyCfg = siteCfg?.policy ?? cfg?.policy;
     const policyTitle = policyCfg?.title?.[lang] ?? policyCfg?.title?.['es'] ?? cc?.policy?.header ?? 'Política';
     const policyUrlRaw =
@@ -342,10 +410,8 @@ export default function App() {
             ? policyCfg.url
             : (policyCfg?.url?.[lang] ?? policyCfg?.url?.['es'] ?? '');
     const policyUrlAbs = policyUrlRaw ? abs(policyUrlRaw) : '';
-    // ¿La política exige lectura completa antes de aceptar? (config: policy.mustScroll)
     const policyMustRead = !!(policyCfg?.mustScroll);
 
-    // Detecta el scroll hasta el final del contenedor del PDF para marcar "leído"
     const handlePolicyScroll = (e) => {
         const el = e.currentTarget;
         if (!el) return;
@@ -355,13 +421,37 @@ export default function App() {
 
     // GDPR
     const sitePrivacyCfg = siteCfg?.privacy ?? cfg?.privacy;
-    const privacyTitle = sitePrivacyCfg?.title?.[lang] ?? sitePrivacyCfg?.title?.['es'] ??
-        (lang === 'es' ? 'Aviso de privacidad (RGPD)' : 'Privacy Notice (GDPR)');
     const privacyUrlRaw =
         typeof sitePrivacyCfg?.url === 'string'
             ? sitePrivacyCfg.url
             : (sitePrivacyCfg?.url?.[lang] ?? sitePrivacyCfg?.url?.['es'] ?? '');
     const privacyUrlAbs = privacyUrlRaw ? abs(privacyUrlRaw) : '';
+
+    // Banner reutilizable
+    const Banner = () => {
+        if (!banner) return null;
+        const palette = banner.type === 'error'
+            ? { bg: '#fee2e2', border: '#fecaca', fg: '#991b1b' }
+            : banner.type === 'warn'
+                ? { bg: '#fffbeb', border: '#fde68a', fg: '#92400e' }
+                : { bg: '#eff6ff', border: '#bfdbfe', fg: '#1e40af' };
+        return (
+            <div role="status" style={{
+                display: 'flex', alignItems: 'center', gap: 8,
+                background: palette.bg, border: `1px solid ${palette.border}`,
+                color: palette.fg, padding: '10px 12px', borderRadius: 8, fontSize: 14
+            }}>
+                <span>{banner.type === 'error' ? '⛔' : banner.type === 'warn' ? '⚠️' : 'ℹ️'}</span>
+                <span style={{ flex: 1 }}>{banner.text}</span>
+                <button
+                    type="button"
+                    onClick={() => setBanner(null)}
+                    style={{ background: 'transparent', border: 'none', color: palette.fg, cursor: 'pointer', fontSize: 16, lineHeight: 1 }}
+                    aria-label={lang === 'es' ? 'Cerrar aviso' : 'Dismiss'}
+                >×</button>
+            </div>
+        );
+    };
 
     if (route === 'verify') {
         return (
@@ -423,6 +513,8 @@ export default function App() {
 
             {route === 'form' && (
                 <div style={{ marginTop: 24, display: 'grid', gap: 16 }}>
+                    <Banner />
+
                     {/* Exención si hay registro válido */}
                     {existingRecord && (
                         <section className="card" style={{ border: '1px solid #22c55e55', background: '#ecfdf5' }}>
@@ -535,7 +627,7 @@ export default function App() {
                             )}
                             <label
                                 data-error={errors.privacyOk ? 'true' : undefined}
-                                style={{ display: 'flex', gap: 8, alignItems: 'center', padding: errors.privacyOk ? 6 : 0, ...(errors.privacyOk ? ERR_STYLE : {}) }}
+                                style={{ display: 'flex', gap: 8, alignItems: 'center', padding: (errors.privacyOk || privacyOk) ? 6 : 0, ...(errors.privacyOk ? ERR_STYLE : (privacyOk ? OK_STYLE : {})) }}
                             >
                                 <input
                                     type="checkbox"
@@ -554,7 +646,7 @@ export default function App() {
                         <div style={{ display: 'grid', gap: 4 }}>
                             <label
                                 data-error={errors.ackExtra ? 'true' : undefined}
-                                style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: errors.ackExtra ? 6 : 0, ...(errors.ackExtra ? ERR_STYLE : {}) }}
+                                style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: (errors.ackExtra || ackExtra) ? 6 : 0, ...(errors.ackExtra ? ERR_STYLE : (ackExtra ? OK_STYLE : {})) }}
                             >
                                 <input
                                     type="checkbox"
@@ -592,7 +684,7 @@ export default function App() {
                                             : undefined}
                                         style={{
                                             display: 'flex', gap: 8, alignItems: 'center',
-                                            padding: (errors.policyOk || (policyOk)) ? 6 : 0,
+                                            padding: (errors.policyOk || policyOk) ? 6 : 0,
                                             borderRadius: 6,
                                             opacity: (policyMustRead && !policyRead) ? 0.55 : 1,
                                             cursor: (policyMustRead && !policyRead) ? 'not-allowed' : 'pointer',
@@ -610,7 +702,6 @@ export default function App() {
                                     </label>
                                 </div>
 
-                                {/* Aviso de lectura obligatoria mientras no se haya leído */}
                                 {policyMustRead && !policyRead && (
                                     <div style={{ fontSize: 13, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '6px 10px' }}>
                                         {lang === 'es'
@@ -627,7 +718,6 @@ export default function App() {
                                 )}
                                 {errors.policyOk && <div style={ERR_TEXT}>{lang === 'es' ? 'Debes leer y aceptar la Política para continuar.' : 'You must read and accept the Policy to continue.'}</div>}
 
-                                {/* Previsualización embebida del PDF de la Política */}
                                 {showPolicy && (
                                     <div style={{ marginTop: 4 }}>
                                         <div
@@ -650,7 +740,6 @@ export default function App() {
                                                     {lang === 'es' ? 'Ábrelo en una pestaña nueva.' : 'Open it in a new tab.'}
                                                 </a>
                                             </div>
-                                            {/* Respaldo: confirmar lectura manualmente (por si el scroll del visor PDF no se detecta) */}
                                             {policyMustRead && !policyRead && (
                                                 <button
                                                     type="button"
@@ -670,8 +759,13 @@ export default function App() {
                         <button
                             className="btn"
                             type="submit"
+                            disabled={submitting}
+                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: submitting ? 0.8 : 1 }}
                         >
-                            {cc.startVideo}
+                            {submitting && <Spinner />}
+                            {submitting
+                                ? (lang === 'es' ? 'Comprobando registro…' : 'Checking record…')
+                                : cc.startVideo}
                         </button>
                     </form>
                 </div>
@@ -709,15 +803,21 @@ export default function App() {
                         onRetry={() => { setRoute('home'); setType(null); }}
                         retryLabel={cc.finishAndRetry ?? (lang === 'es' ? 'Finalizar y nuevo intento' : 'Finish & New attempt')}
                     />
+                    {generating && (
+                        <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 8, color: '#0ea5e9', fontSize: 14 }}>
+                            <Spinner size={16} color="#0ea5e9" />
+                            {lang === 'es' ? 'Generando certificado…' : 'Generating certificate…'}
+                        </div>
+                    )}
                 </div>
             )}
 
             {route === 'done' && (
                 <div className="card" style={{ marginTop: 24 }}>
+                    <Banner />
                     <p style={{ fontSize: 18 }}>{cc.done}</p>
                     <p style={{ color: '#475569' }}>{cc.verifyHint}</p>
 
-                    {/* Botones de compartir / Wallet (visibles en móvil) */}
                     {certificateBlob && (
                         <div style={{ marginTop: 12 }}>
                             <WalletButtons
