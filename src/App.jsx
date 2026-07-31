@@ -51,6 +51,8 @@ function isMp4(u) {
 // Estilo de resaltado en ROJO para controles con error
 const ERR_STYLE = { border: '1px solid #ef4444', boxShadow: '0 0 0 2px rgba(239,68,68,0.25)', borderRadius: 6 };
 const ERR_TEXT = { color: '#dc2626', fontSize: 13, marginTop: 4 };
+// Estilo VERDE cuando el control está correcto/aceptado
+const OK_STYLE = { border: '1px solid #22c55e', boxShadow: '0 0 0 2px rgba(34,197,94,0.20)', borderRadius: 6, background: '#f0fdf4' };
 
 export default function App() {
     const { cfg } = useConfig();
@@ -71,6 +73,8 @@ export default function App() {
 
     // Previsualización de la POLÍTICA (PDF embebido)
     const [showPolicy, setShowPolicy] = useState(false);
+    // Control de lectura obligatoria de la política (mustScroll)
+    const [policyRead, setPolicyRead] = useState(false);
 
     // Errores de validación del formulario (para resaltar en rojo)
     const [errors, setErrors] = useState({});
@@ -157,7 +161,7 @@ export default function App() {
     const brand = useMemo(() => (site && cfg?.sites?.[site]?.brand ? cfg.sites[site].brand : cfg?.brand ?? null), [cfg, site]);
     useEffect(() => { if (brand?.primary) document.documentElement.style.setProperty('--brand', brand.primary); }, [brand?.primary]);
 
-    const startType = (t) => { setType(t); setRoute('form'); setExistingRecord(null); setAckExtra(false); setErrors({}); setShowPolicy(false); };
+    const startType = (t) => { setType(t); setRoute('form'); setExistingRecord(null); setAckExtra(false); setErrors({}); setShowPolicy(false); setPolicyRead(false); };
 
     async function downloadExistingCertificate(record) {
         const id = record?.certId ?? uuidv4().replace(/-/g, '');
@@ -338,6 +342,16 @@ export default function App() {
             ? policyCfg.url
             : (policyCfg?.url?.[lang] ?? policyCfg?.url?.['es'] ?? '');
     const policyUrlAbs = policyUrlRaw ? abs(policyUrlRaw) : '';
+    // ¿La política exige lectura completa antes de aceptar? (config: policy.mustScroll)
+    const policyMustRead = !!(policyCfg?.mustScroll);
+
+    // Detecta el scroll hasta el final del contenedor del PDF para marcar "leído"
+    const handlePolicyScroll = (e) => {
+        const el = e.currentTarget;
+        if (!el) return;
+        const reachedEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+        if (reachedEnd && !policyRead) setPolicyRead(true);
+    };
 
     // GDPR
     const sitePrivacyCfg = siteCfg?.privacy ?? cfg?.privacy;
@@ -558,7 +572,7 @@ export default function App() {
                             {errors.ackExtra && <div style={ERR_TEXT}>{tAck.mustAck}</div>}
                         </div>
 
-                        {/* Política (CON previsualización del PDF embebido) */}
+                        {/* Política (CON previsualización del PDF embebido y lectura obligatoria) */}
                         {policyUrlAbs && (
                             <div style={{ display: 'grid', gap: 8 }}>
                                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -573,33 +587,80 @@ export default function App() {
                                     </button>
                                     <label
                                         data-error={errors.policyOk ? 'true' : undefined}
-                                        style={{ display: 'flex', gap: 8, alignItems: 'center', padding: errors.policyOk ? 6 : 0, ...(errors.policyOk ? ERR_STYLE : {}) }}
+                                        title={policyMustRead && !policyRead
+                                            ? (lang === 'es' ? 'Lee la política completa para poder aceptarla.' : 'Read the full policy to accept it.')
+                                            : undefined}
+                                        style={{
+                                            display: 'flex', gap: 8, alignItems: 'center',
+                                            padding: (errors.policyOk || (policyOk)) ? 6 : 0,
+                                            borderRadius: 6,
+                                            opacity: (policyMustRead && !policyRead) ? 0.55 : 1,
+                                            cursor: (policyMustRead && !policyRead) ? 'not-allowed' : 'pointer',
+                                            ...(errors.policyOk ? ERR_STYLE : (policyOk ? OK_STYLE : {}))
+                                        }}
                                     >
                                         <input
                                             type="checkbox"
                                             checked={policyOk}
+                                            disabled={policyMustRead && !policyRead}
                                             onChange={(e) => { setPolicyOk(e.target.checked); clearError('policyOk'); }}
                                         />
                                         <span>{policyTitle}</span>
+                                        {policyOk && <span style={{ color: '#16a34a', fontWeight: 700 }}>✓</span>}
                                     </label>
                                 </div>
+
+                                {/* Aviso de lectura obligatoria mientras no se haya leído */}
+                                {policyMustRead && !policyRead && (
+                                    <div style={{ fontSize: 13, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '6px 10px' }}>
+                                        {lang === 'es'
+                                            ? '📖 Debes abrir y leer la política hasta el final para poder aceptarla.'
+                                            : '📖 You must open and read the policy to the end before you can accept it.'}
+                                    </div>
+                                )}
+                                {policyMustRead && policyRead && !policyOk && (
+                                    <div style={{ fontSize: 13, color: '#16a34a' }}>
+                                        {lang === 'es'
+                                            ? '✓ Documento leído. Ya puedes marcar la casilla de aceptación.'
+                                            : '✓ Document read. You can now tick the acceptance box.'}
+                                    </div>
+                                )}
                                 {errors.policyOk && <div style={ERR_TEXT}>{lang === 'es' ? 'Debes leer y aceptar la Política para continuar.' : 'You must read and accept the Policy to continue.'}</div>}
 
                                 {/* Previsualización embebida del PDF de la Política */}
                                 {showPolicy && (
                                     <div style={{ marginTop: 4 }}>
-                                        <iframe
-                                            src={policyUrlAbs}
-                                            title={policyTitle}
-                                            style={{ width: '100%', height: 520, border: '1px solid #e2e8f0', borderRadius: 8 }}
-                                        />
-                                        <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
-                                            {lang === 'es'
-                                                ? '¿No se ve el documento? '
-                                                : 'Cannot see the document? '}
-                                            <a href={policyUrlAbs} target="_blank" rel="noopener noreferrer">
-                                                {lang === 'es' ? 'Ábrelo en una pestaña nueva.' : 'Open it in a new tab.'}
-                                            </a>
+                                        <div
+                                            onScroll={handlePolicyScroll}
+                                            style={{ height: 520, overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: 8 }}
+                                        >
+                                            <iframe
+                                                src={`${policyUrlAbs}#toolbar=1&view=FitH`}
+                                                title={policyTitle}
+                                                style={{ width: '100%', height: 1400, border: 'none', display: 'block' }}
+                                            />
+                                        </div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+                                            <div style={{ fontSize: 12, color: '#64748b' }}>
+                                                {lang === 'es'
+                                                    ? '¿No se ve el documento? '
+                                                    : 'Cannot see the document? '}
+                                                <a href={policyUrlAbs} target="_blank" rel="noopener noreferrer"
+                                                    onClick={() => setPolicyRead(true)}>
+                                                    {lang === 'es' ? 'Ábrelo en una pestaña nueva.' : 'Open it in a new tab.'}
+                                                </a>
+                                            </div>
+                                            {/* Respaldo: confirmar lectura manualmente (por si el scroll del visor PDF no se detecta) */}
+                                            {policyMustRead && !policyRead && (
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-outline"
+                                                    style={{ fontSize: 13 }}
+                                                    onClick={() => setPolicyRead(true)}
+                                                >
+                                                    {lang === 'es' ? 'He leído la política' : 'I have read the policy'}
+                                                </button>
+                                            )}
                                         </div>
                                     </div>
                                 )}
