@@ -7,7 +7,6 @@ import Verify from './pages/Verify';
 import WalletButtons from './components/WalletButtons';
 import { getContent } from './i18n';
 import { buildCertificate } from './lib/certificates';
-import { buildVerifyUrl } from './lib/appUrl';
 import { v4 as uuidv4 } from 'uuid';
 import { useConfig } from './hooks/useConfig';
 import Admin from './admin/Admin';
@@ -49,6 +48,10 @@ function isMp4(u) {
     return typeof u === 'string' && /\.mp4($|\?)/i.test(u);
 }
 
+// Estilo de resaltado en ROJO para controles con error
+const ERR_STYLE = { border: '1px solid #ef4444', boxShadow: '0 0 0 2px rgba(239,68,68,0.25)', borderRadius: 6 };
+const ERR_TEXT = { color: '#dc2626', fontSize: 13, marginTop: 4 };
+
 export default function App() {
     const { cfg } = useConfig();
     const [lang, setLang] = useState('es');
@@ -65,6 +68,13 @@ export default function App() {
     const [privacyOk, setPrivacyOk] = useState(false);
     // Check extra (salud + tarjeta identificativa)
     const [ackExtra, setAckExtra] = useState(false);
+
+    // Previsualización de la POLÍTICA (PDF embebido)
+    const [showPolicy, setShowPolicy] = useState(false);
+
+    // Errores de validación del formulario (para resaltar en rojo)
+    const [errors, setErrors] = useState({});
+    const clearError = (key) => setErrors((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
 
     const [certificateBlob, setCertificateBlob] = useState(null);
     const [certificateId, setCertificateId] = useState(null);
@@ -147,13 +157,13 @@ export default function App() {
     const brand = useMemo(() => (site && cfg?.sites?.[site]?.brand ? cfg.sites[site].brand : cfg?.brand ?? null), [cfg, site]);
     useEffect(() => { if (brand?.primary) document.documentElement.style.setProperty('--brand', brand.primary); }, [brand?.primary]);
 
-    const startType = (t) => { setType(t); setRoute('form'); setExistingRecord(null); setAckExtra(false); };
+    const startType = (t) => { setType(t); setRoute('form'); setExistingRecord(null); setAckExtra(false); setErrors({}); setShowPolicy(false); };
 
     async function downloadExistingCertificate(record) {
         const id = record?.certId ?? uuidv4().replace(/-/g, '');
         const issue = record?.issueISO ? new Date(record.issueISO) : new Date();
         const expiry = record?.expiryISO ? new Date(record.expiryISO) : (() => { const d = new Date(issue); d.setMonth(d.getMonth() + 12); return d; })();
-        const verifyUrl = buildVerifyUrl(id);
+        const verifyUrl = `${location.origin}${location.pathname}?id=${id}`;
 
         const blob = await buildCertificate({
             lang,
@@ -188,39 +198,37 @@ export default function App() {
             company: f.get('company')?.trim(),
             email: f.get('email')?.trim()
         };
-        if (!data.name || !data.idDoc || !data.company || !data.email) {
-            alert(lang === 'es' ? 'Completa todos los campos' : 'Fill all fields');
-            return;
-        }
-        // Validación básica del formato de email
-        const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email);
-        if (!emailOk) {
-            alert(lang === 'es' ? 'Introduce un email válido' : 'Enter a valid email');
-            return;
-        }
 
         const siteCfg = site ? cfg.sites?.[site] : null;
-
-        // Política
         const policyCfg = siteCfg?.policy ?? cfg?.policy;
         const policyUrl = policyCfg?.url;
-        if (policyUrl && !policyOk) {
-            alert(lang === 'es' ? 'Debes leer y aceptar la Política antes de continuar.' : 'You must read and acknowledge the Policy before continuing.');
-            return;
-        }
-
-        // GDPR mínimo (aceptación)
         const sitePrivacyCfg = siteCfg?.privacy ?? cfg?.privacy;
-        if ((sitePrivacyCfg?.mustAcknowledge ?? true) && !privacyOk) {
-            alert(lang === 'es' ? 'Debes aceptar el Aviso de privacidad (RGPD) antes de continuar.' : 'You must accept the Privacy Notice (GDPR) before continuing.');
+        const privacyRequired = (sitePrivacyCfg?.mustAcknowledge ?? true);
+        const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email ?? '');
+
+        // === Recogemos TODOS los errores para resaltarlos en rojo ===
+        const newErrors = {};
+        if (!data.name) newErrors.name = true;
+        if (!data.idDoc) newErrors.idDoc = true;
+        if (!data.company) newErrors.company = true;
+        if (!data.email) newErrors.email = 'empty';
+        else if (!emailOk) newErrors.email = 'format';
+        if (privacyRequired && !privacyOk) newErrors.privacyOk = true;
+        if (!ackExtra) newErrors.ackExtra = true;
+        if (policyUrl && !policyOk) newErrors.policyOk = true;
+
+        if (Object.keys(newErrors).length > 0) {
+            setErrors(newErrors);
+            // Llevamos la vista al primer control con error
+            setTimeout(() => {
+                const el = document.querySelector('[data-error="true"]');
+                if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }, 0);
             return;
         }
 
-        // Check adicional
-        if (!ackExtra) {
-            alert(tAck.mustAck);
-            return;
-        }
+        // Todo correcto: limpiamos errores
+        setErrors({});
 
         setParticipant(data);
         localStorage.setItem('participant', JSON.stringify(data));
@@ -251,7 +259,7 @@ export default function App() {
             // Visitas: 1 año. Contratas: lo que diga config (o 12 por defecto)
             const validityMonths = (type === 'visita') ? 12 : (cfg?.registry?.months ?? 12);
             const expiry = new Date(issue); expiry.setMonth(expiry.getMonth() + validityMonths);
-            const verifyUrl = buildVerifyUrl(id);
+            const verifyUrl = `${location.origin}${location.pathname}?id=${id}`;
 
             const certs = JSON.parse(localStorage.getItem('certs') ?? '[]');
             certs.push({ id, expiry: expiry.toISOString() });
@@ -426,7 +434,7 @@ export default function App() {
                         </section>
                     )}
 
-                    <form className="card" style={{ display: 'grid', gap: 12 }} onSubmit={onFormSubmit}>
+                    <form className="card" style={{ display: 'grid', gap: 12 }} onSubmit={onFormSubmit} noValidate>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, color: '#64748b' }}>
                             <button type="button" className="btn btn-outline" onClick={() => { setRoute('home'); setType(null); }}>
                                 ← {lang === 'es' ? 'Volver' : 'Back'}
@@ -436,19 +444,58 @@ export default function App() {
                         </div>
 
                         <Field label={cc.fields.name}>
-                            <input name="name" defaultValue={participant?.name ?? ''} className="border rounded" style={{ padding: '8px 12px', width: '100%' }} required />
+                            <input
+                                name="name"
+                                defaultValue={participant?.name ?? ''}
+                                className="border rounded"
+                                data-error={errors.name ? 'true' : undefined}
+                                style={{ padding: '8px 12px', width: '100%', ...(errors.name ? ERR_STYLE : {}) }}
+                                onChange={() => clearError('name')}
+                            />
+                            {errors.name && <div style={ERR_TEXT}>{lang === 'es' ? 'Este campo es obligatorio.' : 'This field is required.'}</div>}
                         </Field>
                         <Field label={cc.fields.id}>
-                            <input name="idDoc" defaultValue={participant?.idDoc ?? ''} className="border rounded" style={{ padding: '8px 12px', width: '100%' }} required />
+                            <input
+                                name="idDoc"
+                                defaultValue={participant?.idDoc ?? ''}
+                                className="border rounded"
+                                data-error={errors.idDoc ? 'true' : undefined}
+                                style={{ padding: '8px 12px', width: '100%', ...(errors.idDoc ? ERR_STYLE : {}) }}
+                                onChange={() => clearError('idDoc')}
+                            />
+                            {errors.idDoc && <div style={ERR_TEXT}>{lang === 'es' ? 'Este campo es obligatorio.' : 'This field is required.'}</div>}
                         </Field>
                         <Field label={cc.fields.company}>
-                            <input name="company" defaultValue={participant?.company ?? ''} className="border rounded" style={{ padding: '8px 12px', width: '100%' }} required />
+                            <input
+                                name="company"
+                                defaultValue={participant?.company ?? ''}
+                                className="border rounded"
+                                data-error={errors.company ? 'true' : undefined}
+                                style={{ padding: '8px 12px', width: '100%', ...(errors.company ? ERR_STYLE : {}) }}
+                                onChange={() => clearError('company')}
+                            />
+                            {errors.company && <div style={ERR_TEXT}>{lang === 'es' ? 'Este campo es obligatorio.' : 'This field is required.'}</div>}
                         </Field>
                         <Field label={cc.fields.email}>
-                            <input type="email" name="email" defaultValue={participant?.email ?? ''} className="border rounded" style={{ padding: '8px 12px', width: '100%' }} required />
+                            <input
+                                type="email"
+                                name="email"
+                                defaultValue={participant?.email ?? ''}
+                                className="border rounded"
+                                data-error={errors.email ? 'true' : undefined}
+                                style={{ padding: '8px 12px', width: '100%', ...(errors.email ? ERR_STYLE : {}) }}
+                                onChange={() => clearError('email')}
+                            />
+                            {errors.email && (
+                                <div style={ERR_TEXT}>
+                                    {errors.email === 'format'
+                                        ? (lang === 'es' ? 'Introduce un email válido.' : 'Enter a valid email.')
+                                        : (lang === 'es' ? 'Este campo es obligatorio.' : 'This field is required.')}
+                                </div>
+                            )}
                         </Field>
 
-                        {/* GDPR */}
+                        {/* GDPR (sin previsualización: solo botón que abre en pestaña) */}
                         <div style={{ display: 'grid', gap: 8 }}>
                             {privacyUrlAbs && (
                                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -464,57 +511,96 @@ export default function App() {
                                     </span>
                                 </div>
                             )}
-                            <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                                <input type="checkbox" checked={privacyOk} onChange={(e) => setPrivacyOk(e.target.checked)} />
+                            <label
+                                data-error={errors.privacyOk ? 'true' : undefined}
+                                style={{ display: 'flex', gap: 8, alignItems: 'center', padding: errors.privacyOk ? 6 : 0, ...(errors.privacyOk ? ERR_STYLE : {}) }}
+                            >
+                                <input
+                                    type="checkbox"
+                                    checked={privacyOk}
+                                    onChange={(e) => { setPrivacyOk(e.target.checked); clearError('privacyOk'); }}
+                                />
                                 <span>
                                     {cc.privacy?.ackLabel ??
                                         (lang === 'es' ? 'He leído y acepto el Aviso de privacidad (RGPD).' : 'I have read and accept the Privacy Notice (GDPR).')}
                                 </span>
                             </label>
+                            {errors.privacyOk && <div style={ERR_TEXT}>{lang === 'es' ? 'Debes aceptar el Aviso de privacidad para continuar.' : 'You must accept the Privacy Notice to continue.'}</div>}
                         </div>
 
                         {/* Check extra */}
-                        <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-                            <input
-                                type="checkbox"
-                                checked={ackExtra}
-                                onChange={(e) => setAckExtra(e.target.checked)}
-                                required
-                            />
-                            <span style={{ lineHeight: 1.35 }}>
-                                <div style={{ fontWeight: 600, marginBottom: 4 }}>{tAck.title}</div>
-                                <ul style={{ margin: 0, paddingLeft: '1.2em' }}>
-                                    <li>{tAck.lines[0]}</li>
-                                    <li>{tAck.lines[1]}</li>
-                                </ul>
-                            </span>
-                        </label>
+                        <div style={{ display: 'grid', gap: 4 }}>
+                            <label
+                                data-error={errors.ackExtra ? 'true' : undefined}
+                                style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: errors.ackExtra ? 6 : 0, ...(errors.ackExtra ? ERR_STYLE : {}) }}
+                            >
+                                <input
+                                    type="checkbox"
+                                    checked={ackExtra}
+                                    onChange={(e) => { setAckExtra(e.target.checked); clearError('ackExtra'); }}
+                                />
+                                <span style={{ lineHeight: 1.35 }}>
+                                    <div style={{ fontWeight: 600, marginBottom: 4 }}>{tAck.title}</div>
+                                    <ul style={{ margin: 0, paddingLeft: '1.2em' }}>
+                                        <li>{tAck.lines[0]}</li>
+                                        <li>{tAck.lines[1]}</li>
+                                    </ul>
+                                </span>
+                            </label>
+                            {errors.ackExtra && <div style={ERR_TEXT}>{tAck.mustAck}</div>}
+                        </div>
 
-                        {/* Política */}
+                        {/* Política (CON previsualización del PDF embebido) */}
                         {policyUrlAbs && (
-                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                                <button
-                                    type="button"
-                                    className="btn btn-outline"
-                                    onClick={() => window.open(policyUrlAbs, '_blank', 'noopener,noreferrer')}
-                                >
-                                    {lang === 'es' ? 'Abrir política' : 'Open policy'}
-                                </button>
-                                <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                                    <input type="checkbox" checked={policyOk} onChange={(e) => setPolicyOk(e.target.checked)} />
-                                    <span>{policyTitle}</span>
-                                </label>
+                            <div style={{ display: 'grid', gap: 8 }}>
+                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                                    <button
+                                        type="button"
+                                        className="btn btn-outline"
+                                        onClick={() => setShowPolicy((v) => !v)}
+                                    >
+                                        {showPolicy
+                                            ? (lang === 'es' ? 'Ocultar política' : 'Hide policy')
+                                            : (lang === 'es' ? 'Abrir política' : 'Open policy')}
+                                    </button>
+                                    <label
+                                        data-error={errors.policyOk ? 'true' : undefined}
+                                        style={{ display: 'flex', gap: 8, alignItems: 'center', padding: errors.policyOk ? 6 : 0, ...(errors.policyOk ? ERR_STYLE : {}) }}
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            checked={policyOk}
+                                            onChange={(e) => { setPolicyOk(e.target.checked); clearError('policyOk'); }}
+                                        />
+                                        <span>{policyTitle}</span>
+                                    </label>
+                                </div>
+                                {errors.policyOk && <div style={ERR_TEXT}>{lang === 'es' ? 'Debes leer y aceptar la Política para continuar.' : 'You must read and accept the Policy to continue.'}</div>}
+
+                                {/* Previsualización embebida del PDF de la Política */}
+                                {showPolicy && (
+                                    <div style={{ marginTop: 4 }}>
+                                        <iframe
+                                            src={policyUrlAbs}
+                                            title={policyTitle}
+                                            style={{ width: '100%', height: 520, border: '1px solid #e2e8f0', borderRadius: 8 }}
+                                        />
+                                        <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                                            {lang === 'es'
+                                                ? '¿No se ve el documento? '
+                                                : 'Cannot see the document? '}
+                                            <a href={policyUrlAbs} target="_blank" rel="noopener noreferrer">
+                                                {lang === 'es' ? 'Ábrelo en una pestaña nueva.' : 'Open it in a new tab.'}
+                                            </a>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         )}
 
                         <button
                             className="btn"
                             type="submit"
-                            disabled={
-                                (policyUrlAbs && !policyOk) ||
-                                (!privacyOk) ||
-                                (!ackExtra)
-                            }
                         >
                             {cc.startVideo}
                         </button>
