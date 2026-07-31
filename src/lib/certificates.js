@@ -1,4 +1,3 @@
-
 // src/lib/certificates.js
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
@@ -6,6 +5,8 @@ import { logEvent } from './analytics';
 
 /**
  * Certificado: una columna + logo proporcional arriba-derecha + estilo simple/moderno.
+ * Nota: el QR contiene ÚNICAMENTE el certId (no la URL), para desacoplar el
+ * certificado de la ubicación de la app (GitHub Pages, Azure, etc.).
  */
 export async function buildCertificate({
     lang,
@@ -16,7 +17,7 @@ export async function buildCertificate({
     certId,
     issueDate,
     expiryDate,
-    verifyUrl,
+    verifyUrl, // se mantiene por compatibilidad, ya NO se usa
     logoUrl
 }) {
     const doc = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
@@ -25,34 +26,25 @@ export async function buildCertificate({
     const pageW = doc.internal.pageSize.getWidth();   // ~595 pt
     const pageH = doc.internal.pageSize.getHeight();  // ~842 pt
     const M = 40;                                     // margen exterior
-    const LINE = 20;                                   // altura de línea
+    const LINE = 20;                                  // altura de línea
 
     // ===== 1) Logo arriba-derecha (PROPORCIONAL, sin deformar) =====
-    // Colocamos el logo ANTES del título para poder referenciar la línea del título (y = M + 36)
-    // Marco máximo para el logo horizontal (ajusta si lo deseas).
     const LOGO_MAX_W = 110; // pt (~39 mm)
     const LOGO_MAX_H = 50;  // pt (~18 mm)
 
-    // Calcularemos la Y del logo para que quede POR ENCIMA de la línea del título
     const yLine = M + 36; // misma coordenada que la línea bajo el título
-    const GAP = 6;      // separación visual entre logo y línea
+    const GAP = 6;        // separación visual entre logo y línea
 
     if (logoUrl) {
         try {
             const dataUrl = await toDataUrl(logoUrl);
-            // Tamaño real escalado (proporcional, sin deformar) dentro del marco
             const { wPt, hPt } = await scaledPtSize(dataUrl, LOGO_MAX_W, LOGO_MAX_H);
-
-            // Alinear a la derecha usando el ancho REAL (wPt)
             const logoX = pageW - M - wPt;
-
-            // Bordes del logo por encima de la línea del título (borde inferior = yLine - GAP)
-            // Evita que se salga del margen superior
-            const logoY = Math.max(M - 2, yLine - hPt - GAP);
-
+            const logoY = yLine - GAP - hPt;
             doc.addImage(dataUrl, 'PNG', logoX, logoY, wPt, hPt);
-        } catch {
-            /* seguimos sin logo si falla */
+        } catch (e) {
+            // Si el logo falla, seguimos sin él
+            console.warn('Logo no cargado en el certificado:', e);
         }
     }
 
@@ -72,7 +64,7 @@ export async function buildCertificate({
     doc.setTextColor(17, 24, 39); // slate-900
     doc.text(title, M, M + 30);
 
-    // Regla fina bajo el título (toque moderno, sin recargar)
+    // Regla fina bajo el título
     doc.setDrawColor(226, 232, 240); // slate-200
     doc.setLineWidth(0.6);
     doc.line(M, yLine, pageW - M, yLine);
@@ -80,7 +72,6 @@ export async function buildCertificate({
     // ===== 3) Datos en UNA columna =====
     let y = M + 60; // base bajo el título
 
-    // Etiqueta (seminegrita) + valor en la MISMA línea
     const labelValue = (labelEs, labelEn, value) => {
         const label = (lang === 'es' ? labelEs : labelEn) + ': ';
         doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(51, 65, 85); // slate-700
@@ -99,11 +90,11 @@ export async function buildCertificate({
     labelValue('Caducidad', 'Expiry', expiryDate);
     labelValue('ID', 'ID', certId);
 
-    // ===== 4) QR + enlace =====
-    const QR_SIZE = 150; // pt (~53 mm) buen equilibrio
+    // ===== 4) QR (solo el certId, sin URL) =====
+    const QR_SIZE = 150; // pt (~53 mm)
     const qrY = y + 12;
 
-    const qr = await QRCode.toDataURL(verifyUrl, {
+    const qr = await QRCode.toDataURL(String(certId ?? ''), {
         errorCorrectionLevel: 'M',
         margin: 1,
         scale: 4
@@ -112,12 +103,18 @@ export async function buildCertificate({
     // Añade el QR
     doc.addImage(qr, 'PNG', M, qrY, QR_SIZE, QR_SIZE);
 
-    // URL de verificación a la derecha del QR
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(71, 85, 105); // slate-600
+    // Código de verificación (texto) a la derecha del QR
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(51, 65, 85); // slate-700
     doc.text(
-        doc.splitTextToSize(verifyUrl, pageW - (M + QR_SIZE + 16) - M),
+        lang === 'es' ? 'Código de verificación:' : 'Verification code:',
         M + QR_SIZE + 16,
         qrY + 18
+    );
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(71, 85, 105); // slate-600
+    doc.text(
+        doc.splitTextToSize(String(certId ?? ''), pageW - (M + QR_SIZE + 16) - M),
+        M + QR_SIZE + 16,
+        qrY + 38
     );
 
     // ===== 5) Pie (ligero) =====
@@ -127,21 +124,13 @@ export async function buildCertificate({
     doc.setFontSize(10);
     doc.text(
         lang === 'es'
-            ? 'Escanea el QR o visita el enlace para verificar el estado'
-            : 'Scan the QR or visit the link to verify status',
+            ? 'Escanee el código QR para verificar la validez del certificado.'
+            : 'Scan the QR code to verify the certificate validity.',
         M,
         pageH - 64
     );
 
-    logEvent('cert_issued', { type });
-
-    // (Opcional) Metadatos PDF
-    // doc.setProperties({
-    //   title,
-    //   subject: 'Safety Induction',
-    //   author: 'Danone Aldaia',
-    //   keywords: 'Danone,Safety,Induction,Certificate'
-    // });
+    logEvent('cert_issued', { certId, type, lang });
 
     return doc.output('blob');
 }
@@ -168,19 +157,12 @@ function scaledPtSize(dataUrl, maxWpt, maxHpt) {
         img.onload = () => {
             // jsPDF ~72 dpi ⇒ 1 px ≈ 0.75 pt
             const px2pt = 0.75;
-            // Usa naturalWidth/Height para evitar valores 0 en algunos navegadores
             const wPt = (img.naturalWidth || img.width) * px2pt;
             const hPt = (img.naturalHeight || img.height) * px2pt;
-
-            // ÚNICA línea de escala
-            const scale = Math.min(maxWpt / wPt, maxHpt / hPt, 1);
-
-            resolve({
-                wPt: Math.max(1, wPt * scale),
-                hPt: Math.max(1, hPt * scale)
-            });
+            const ratio = Math.min(maxWpt / wPt, maxHpt / hPt, 1);
+            resolve({ wPt: wPt * ratio, hPt: hPt * ratio });
         };
-        img.onerror = () => reject(new Error('No se pudo cargar el logo'));
+        img.onerror = reject;
         img.src = dataUrl;
     });
 }

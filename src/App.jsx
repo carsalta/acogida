@@ -7,6 +7,7 @@ import Verify from './pages/Verify';
 import WalletButtons from './components/WalletButtons';
 import { getContent } from './i18n';
 import { buildCertificate } from './lib/certificates';
+import { buildVerifyUrl } from './lib/appUrl';
 import { v4 as uuidv4 } from 'uuid';
 import { useConfig } from './hooks/useConfig';
 import Admin from './admin/Admin';
@@ -152,7 +153,7 @@ export default function App() {
         const id = record?.certId ?? uuidv4().replace(/-/g, '');
         const issue = record?.issueISO ? new Date(record.issueISO) : new Date();
         const expiry = record?.expiryISO ? new Date(record.expiryISO) : (() => { const d = new Date(issue); d.setMonth(d.getMonth() + 12); return d; })();
-        const verifyUrl = `${location.origin}${location.pathname}?id=${id}`;
+        const verifyUrl = buildVerifyUrl(id);
 
         const blob = await buildCertificate({
             lang,
@@ -250,7 +251,7 @@ export default function App() {
             // Visitas: 1 año. Contratas: lo que diga config (o 12 por defecto)
             const validityMonths = (type === 'visita') ? 12 : (cfg?.registry?.months ?? 12);
             const expiry = new Date(issue); expiry.setMonth(expiry.getMonth() + validityMonths);
-            const verifyUrl = `${location.origin}${location.pathname}?id=${id}`;
+            const verifyUrl = buildVerifyUrl(id);
 
             const certs = JSON.parse(localStorage.getItem('certs') ?? '[]');
             certs.push({ id, expiry: expiry.toISOString() });
