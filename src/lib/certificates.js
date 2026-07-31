@@ -5,8 +5,10 @@ import { logEvent } from './analytics';
 
 /**
  * Certificado: una columna + logo proporcional arriba-derecha + estilo simple/moderno.
- * Nota: el QR contiene ÚNICAMENTE el certId (no la URL), para desacoplar el
- * certificado de la ubicación de la app (GitHub Pages, Azure, etc.).
+ *
+ * - El QR contiene ÚNICAMENTE el certId (para lectores de terceros).
+ * - Además se muestra un ENLACE CLICABLE con la URL de verificación,
+ *   para que el propio usuario pueda consultar el estado de su certificado.
  */
 export async function buildCertificate({
     lang,
@@ -17,7 +19,7 @@ export async function buildCertificate({
     certId,
     issueDate,
     expiryDate,
-    verifyUrl, // se mantiene por compatibilidad, ya NO se usa
+    verifyUrl,   // URL de verificación (se muestra como enlace clicable)
     logoUrl
 }) {
     const doc = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
@@ -43,7 +45,6 @@ export async function buildCertificate({
             const logoY = yLine - GAP - hPt;
             doc.addImage(dataUrl, 'PNG', logoX, logoY, wPt, hPt);
         } catch (e) {
-            // Si el logo falla, seguimos sin él
             console.warn('Logo no cargado en el certificado:', e);
         }
     }
@@ -100,32 +101,65 @@ export async function buildCertificate({
         scale: 4
     });
 
-    // Añade el QR
     doc.addImage(qr, 'PNG', M, qrY, QR_SIZE, QR_SIZE);
 
-    // Código de verificación (texto) a la derecha del QR
+    // Columna derecha del QR: código + enlace clicable
+    const rightX = M + QR_SIZE + 16;
+    const rightMaxW = pageW - rightX - M;
+
+    // Código de verificación (texto)
     doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(51, 65, 85); // slate-700
     doc.text(
         lang === 'es' ? 'Código de verificación:' : 'Verification code:',
-        M + QR_SIZE + 16,
+        rightX,
         qrY + 18
     );
     doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(71, 85, 105); // slate-600
     doc.text(
-        doc.splitTextToSize(String(certId ?? ''), pageW - (M + QR_SIZE + 16) - M),
-        M + QR_SIZE + 16,
+        doc.splitTextToSize(String(certId ?? ''), rightMaxW),
+        rightX,
         qrY + 38
     );
 
-    // ===== 5) Pie (ligero) =====
+    // ===== 5) Enlace clicable para consultar el estado del certificado =====
+    if (verifyUrl) {
+        // Etiqueta
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(51, 65, 85);
+        doc.text(
+            lang === 'es' ? 'Consultar estado del certificado:' : 'Check certificate status:',
+            rightX,
+            qrY + 72
+        );
+
+        // Enlace azul, subrayado y CLICABLE (se ajusta a varias líneas si es largo)
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(37, 99, 235); // blue-600
+        const urlLines = doc.splitTextToSize(String(verifyUrl), rightMaxW);
+        let linkY = qrY + 88;
+        const lineH = 12;
+        urlLines.forEach((ln) => {
+            // Texto con hipervínculo real
+            doc.textWithLink(ln, rightX, linkY, { url: verifyUrl });
+            // Subrayado manual
+            const w = doc.getTextWidth(ln);
+            doc.setDrawColor(37, 99, 235);
+            doc.setLineWidth(0.5);
+            doc.line(rightX, linkY + 1.5, rightX + w, linkY + 1.5);
+            linkY += lineH;
+        });
+
+        // Además: hacemos que el propio QR sea clicable hacia la URL de verificación
+        doc.link(M, qrY, QR_SIZE, QR_SIZE, { url: verifyUrl });
+    }
+
+    // ===== 6) Pie (ligero) =====
     doc.setDrawColor(226, 232, 240);
     doc.line(M, pageH - 82, pageW - M, pageH - 82);
     doc.setTextColor(120);
     doc.setFontSize(10);
     doc.text(
         lang === 'es'
-            ? 'Escanee el código QR para verificar la validez del certificado.'
-            : 'Scan the QR code to verify the certificate validity.',
+            ? 'Escanee el código QR o pulse el enlace para verificar la validez del certificado.'
+            : 'Scan the QR code or click the link to verify the certificate validity.',
         M,
         pageH - 64
     );
@@ -155,8 +189,7 @@ function scaledPtSize(dataUrl, maxWpt, maxHpt) {
     return new Promise((resolve, reject) => {
         const img = new Image();
         img.onload = () => {
-            // jsPDF ~72 dpi ⇒ 1 px ≈ 0.75 pt
-            const px2pt = 0.75;
+            const px2pt = 0.75; // jsPDF ~72 dpi ⇒ 1 px ≈ 0.75 pt
             const wPt = (img.naturalWidth || img.width) * px2pt;
             const hPt = (img.naturalHeight || img.height) * px2pt;
             const ratio = Math.min(maxWpt / wPt, maxHpt / hPt, 1);
