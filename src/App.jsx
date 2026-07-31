@@ -7,6 +7,7 @@ import Verify from './pages/Verify';
 import WalletButtons from './components/WalletButtons';
 import { getContent } from './i18n';
 import { buildCertificate } from './lib/certificates';
+import { validateIdDocument } from './lib/validateId';
 import { v4 as uuidv4 } from 'uuid';
 import { useConfig } from './hooks/useConfig';
 import Admin from './admin/Admin';
@@ -46,6 +47,12 @@ function abs(p) {
 // Pequeño helper para saber si una URL apunta a MP4
 function isMp4(u) {
     return typeof u === 'string' && /\.mp4($|\?)/i.test(u);
+}
+
+// Detección simple de móvil (para adaptar la previsualización del PDF)
+function isMobile() {
+    if (typeof navigator === 'undefined') return false;
+    return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || window.innerWidth < 768;
 }
 
 // Estilos de estado de los controles
@@ -98,7 +105,7 @@ export default function App() {
     const [errors, setErrors] = useState({});
     const clearError = (key) => setErrors((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
 
-    // === NUEVO: estados de carga y error ===
+    // Estados de carga y error
     const [submitting, setSubmitting] = useState(false);   // comprobando registro en backend
     const [banner, setBanner] = useState(null);            // { type: 'error'|'info'|'warn', text }
 
@@ -249,10 +256,14 @@ export default function App() {
         const privacyRequired = (sitePrivacyCfg?.mustAcknowledge ?? true);
         const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email ?? '');
 
+        // Validación general del documento (DNI/NIE/pasaporte internacional)
+        const idCheck = validateIdDocument(data.idDoc, lang);
+
         // === Recogemos TODOS los errores para resaltarlos en rojo ===
         const newErrors = {};
         if (!data.name) newErrors.name = true;
         if (!data.idDoc) newErrors.idDoc = true;
+        else if (!idCheck.valid) newErrors.idDoc = idCheck.message; // inválido -> rojo con motivo
         if (!data.company) newErrors.company = true;
         if (!data.email) newErrors.email = 'empty';
         else if (!emailOk) newErrors.email = 'format';
@@ -271,6 +282,14 @@ export default function App() {
 
         setErrors({});
         setBanner(null);
+
+        // Normaliza el documento antes de guardar (mayúsculas, sin espacios/guiones)
+        data.idDoc = String(data.idDoc || '').trim().toUpperCase().replace(/[\s-]/g, '');
+        // Si el documento parece un DNI/NIE con letra dudosa, avisamos (sin bloquear)
+        if (idCheck.level === 'warn' && idCheck.message) {
+            setBanner({ type: 'warn', text: idCheck.message });
+        }
+
         setParticipant(data);
         localStorage.setItem('participant', JSON.stringify(data));
 
@@ -294,7 +313,6 @@ export default function App() {
         } catch (err) {
             console.warn('Remote check failed, continue locally', err);
             setSubmitting(false);
-            // No bloqueamos al usuario: avisamos y dejamos continuar
             setBanner({
                 type: 'warn',
                 text: lang === 'es'
@@ -573,11 +591,18 @@ export default function App() {
                                 name="idDoc"
                                 defaultValue={participant?.idDoc ?? ''}
                                 className="border rounded"
+                                autoCapitalize="characters"
                                 data-error={errors.idDoc ? 'true' : undefined}
                                 style={{ padding: '8px 12px', width: '100%', ...(errors.idDoc ? ERR_STYLE : {}) }}
                                 onChange={() => clearError('idDoc')}
                             />
-                            {errors.idDoc && <div style={ERR_TEXT}>{lang === 'es' ? 'Este campo es obligatorio.' : 'This field is required.'}</div>}
+                            {errors.idDoc && (
+                                <div style={ERR_TEXT}>
+                                    {typeof errors.idDoc === 'string'
+                                        ? errors.idDoc
+                                        : (lang === 'es' ? 'Este campo es obligatorio.' : 'This field is required.')}
+                                </div>
+                            )}
                         </Field>
                         <Field label={cc.fields.company}>
                             <input
@@ -720,21 +745,44 @@ export default function App() {
 
                                 {showPolicy && (
                                     <div style={{ marginTop: 4 }}>
-                                        <div
-                                            onScroll={handlePolicyScroll}
-                                            style={{ height: 520, overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: 8 }}
-                                        >
-                                            <iframe
-                                                src={`${policyUrlAbs}#toolbar=1&view=FitH`}
-                                                title={policyTitle}
-                                                style={{ width: '100%', height: 1400, border: 'none', display: 'block' }}
-                                            />
-                                        </div>
+                                        {isMobile() ? (
+                                            // MÓVIL: tarjeta "tocar para abrir" (usa el visor nativo del móvil)
+                                            <a
+                                                href={policyUrlAbs}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                onClick={() => setPolicyRead(true)}
+                                                style={{
+                                                    display: 'flex', alignItems: 'center', gap: 12,
+                                                    textDecoration: 'none', color: '#0f172a',
+                                                    border: '1px solid #e2e8f0', borderRadius: 12,
+                                                    padding: '16px', background: '#f8fafc'
+                                                }}
+                                            >
+                                                <span style={{ fontSize: 30 }}>📄</span>
+                                                <span style={{ display: 'grid', gap: 2 }}>
+                                                    <strong>{policyTitle}</strong>
+                                                    <span style={{ fontSize: 13, color: '#2563eb' }}>
+                                                        {lang === 'es' ? 'Toca para abrir el documento (PDF)' : 'Tap to open the document (PDF)'}
+                                                    </span>
+                                                </span>
+                                            </a>
+                                        ) : (
+                                            // ESCRITORIO: iframe embebido con detección de scroll
+                                            <div
+                                                onScroll={handlePolicyScroll}
+                                                style={{ height: '70vh', maxHeight: 640, overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: 8 }}
+                                            >
+                                                <iframe
+                                                    src={`${policyUrlAbs}#toolbar=1&view=FitH`}
+                                                    title={policyTitle}
+                                                    style={{ width: '100%', height: 1400, border: 'none', display: 'block' }}
+                                                />
+                                            </div>
+                                        )}
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
                                             <div style={{ fontSize: 12, color: '#64748b' }}>
-                                                {lang === 'es'
-                                                    ? '¿No se ve el documento? '
-                                                    : 'Cannot see the document? '}
+                                                {lang === 'es' ? '¿No se ve el documento? ' : 'Cannot see the document? '}
                                                 <a href={policyUrlAbs} target="_blank" rel="noopener noreferrer"
                                                     onClick={() => setPolicyRead(true)}>
                                                     {lang === 'es' ? 'Ábrelo en una pestaña nueva.' : 'Open it in a new tab.'}
