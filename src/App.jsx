@@ -201,7 +201,11 @@ export default function App() {
 
         const siteCfg = site ? cfg.sites?.[site] : null;
         const policyCfg = siteCfg?.policy ?? cfg?.policy;
-        const policyUrl = policyCfg?.url;
+        // url puede ser string o { es, en, ... }: resolvemos si existe política para este idioma
+        const policyUrl =
+            typeof policyCfg?.url === 'string'
+                ? policyCfg.url
+                : (policyCfg?.url?.[lang] ?? policyCfg?.url?.['es'] ?? '');
         const sitePrivacyCfg = siteCfg?.privacy ?? cfg?.privacy;
         const privacyRequired = (sitePrivacyCfg?.mustAcknowledge ?? true);
         const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email ?? '');
@@ -326,10 +330,14 @@ export default function App() {
     const subTracks = tracks(type, lang, enabledLangs);
     const brandLogo = brand?.logo ? (brand.logo.startsWith('http') ? brand.logo : abs(brand.logo)) : null;
 
-    // Política
+    // Política (multi-idioma: url puede ser string o { es, en, ... })
     const policyCfg = siteCfg?.policy ?? cfg?.policy;
     const policyTitle = policyCfg?.title?.[lang] ?? policyCfg?.title?.['es'] ?? cc?.policy?.header ?? 'Política';
-    const policyUrlAbs = policyCfg?.url ? abs(policyCfg.url) : '';
+    const policyUrlRaw =
+        typeof policyCfg?.url === 'string'
+            ? policyCfg.url
+            : (policyCfg?.url?.[lang] ?? policyCfg?.url?.['es'] ?? '');
+    const policyUrlAbs = policyUrlRaw ? abs(policyUrlRaw) : '';
 
     // GDPR
     const sitePrivacyCfg = siteCfg?.privacy ?? cfg?.privacy;

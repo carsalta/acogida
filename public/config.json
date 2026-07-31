@@ -33,17 +33,18 @@
             "minutes": 15
         }
     },
-
     "policy": {
         "title": {
             "es": "Política y Compromiso de Calidad y Seguridad Alimentaria",
             "en": "Quality & Food Safety Policy and Commitment"
         },
-        "url": "assets/policy/policy_food_safety_aldaia.pdf",
+        "url": {
+            "es": "assets/policy/policy_food_safety_aldaia.pdf",
+            "en": "assets/policy/policy_food_safety_aldaia_en.pdf"
+        },
         "mustScroll": true,
         "mustAcknowledge": true
     },
-
     "privacy": {
         "title": {
             "es": "Aviso de privacidad (RGPD)",
@@ -55,15 +56,12 @@
         },
         "mustScroll": false,
         "mustAcknowledge": true
-
     },
-
     "registry": {
         "apiBase": "https://script.google.com/macros/s/AKfycbyits6882gosYVShMwgQF0fKgMaNWqxFGDPHoyc9-gPjlVbCyHfT4-1iXa_Z9Aii_aW/exec",
         "months": 36,
         "apiKey": "b02a270e26b4449a8101f0c583f0f3e0bf9cd5ec8d31484186eee5825f0659c4"
     },
-
     "sites": {
         "Aldaya": {
             "brand": {
@@ -79,7 +77,6 @@
                 "contrata": {
                     "es": "https://www.youtube.com/embed/SlbANB1e6W4",
                     "en": "https://www.youtube.com/embed/5c0lHewLp3g"
-
                 }
             }
         }
