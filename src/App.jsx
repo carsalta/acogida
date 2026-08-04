@@ -44,12 +44,10 @@ function abs(p) {
     return p.startsWith('/') ? import.meta.env.BASE_URL + p.replace(/^\/+/, '') : import.meta.env.BASE_URL + p;
 }
 
-// Pequeño helper para saber si una URL apunta a MP4
 function isMp4(u) {
     return typeof u === 'string' && /\.mp4($|\?)/i.test(u);
 }
 
-// Detección simple de móvil (para adaptar la previsualización del PDF)
 function isMobile() {
     if (typeof navigator === 'undefined') return false;
     return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || window.innerWidth < 768;
@@ -60,20 +58,14 @@ const ERR_STYLE = { border: '1px solid #ef4444', boxShadow: '0 0 0 2px rgba(239,
 const ERR_TEXT = { color: '#dc2626', fontSize: 13, marginTop: 4 };
 const OK_STYLE = { border: '1px solid #22c55e', boxShadow: '0 0 0 2px rgba(34,197,94,0.20)', borderRadius: 6, background: '#f0fdf4' };
 
-// Spinner CSS inline reutilizable
 function Spinner({ size = 16, color = '#ffffff' }) {
     return (
         <span
             aria-hidden="true"
             style={{
-                display: 'inline-block',
-                width: size,
-                height: size,
-                border: `2px solid ${color}`,
-                borderTopColor: 'transparent',
-                borderRadius: '50%',
-                animation: 'acg-spin 0.7s linear infinite',
-                verticalAlign: 'middle'
+                display: 'inline-block', width: size, height: size,
+                border: `2px solid ${color}`, borderTopColor: 'transparent',
+                borderRadius: '50%', animation: 'acg-spin 0.7s linear infinite', verticalAlign: 'middle'
             }}
         />
     );
@@ -90,29 +82,31 @@ export default function App() {
     const [generating, setGenerating] = useState(false);
     const enabledLangs = useMemo(() => getEnabledLangs(cfg), [cfg]);
 
-    // Pasarelas
-    const [policyOk, setPolicyOk] = useState(false);
+    // GDPR
     const [privacyOk, setPrivacyOk] = useState(false);
     // Check extra (salud + tarjeta identificativa)
     const [ackExtra, setAckExtra] = useState(false);
 
-    // Previsualización de la POLÍTICA (PDF embebido)
-    const [showPolicy, setShowPolicy] = useState(false);
-    // Control de lectura obligatoria de la política (mustScroll)
-    const [policyRead, setPolicyRead] = useState(false);
+    // Políticas (múltiples): mapas keyed por id de política
+    const [policyOk, setPolicyOk] = useState({});     // { [id]: bool }  aceptada
+    const [policyShow, setPolicyShow] = useState({}); // { [id]: bool }  previsualización abierta
+    const [policyRead, setPolicyRead] = useState({}); // { [id]: bool }  leída (scroll/abierta)
+
+    const setPolicyAccept = (id, val) => setPolicyOk((m) => ({ ...m, [id]: val }));
+    const togglePolicyShow = (id) => setPolicyShow((m) => ({ ...m, [id]: !m[id] }));
+    const markPolicyRead = (id) => setPolicyRead((m) => (m[id] ? m : { ...m, [id]: true }));
 
     // Errores de validación del formulario (para resaltar en rojo)
     const [errors, setErrors] = useState({});
     const clearError = (key) => setErrors((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
 
     // Estados de carga y error
-    const [submitting, setSubmitting] = useState(false);   // comprobando registro en backend
-    const [banner, setBanner] = useState(null);            // { type: 'error'|'info'|'warn', text }
+    const [submitting, setSubmitting] = useState(false);
+    const [banner, setBanner] = useState(null);
 
     const [certificateBlob, setCertificateBlob] = useState(null);
     const [certificateId, setCertificateId] = useState(null);
 
-    // Exención
     const [existingRecord, setExistingRecord] = useState(null);
 
     // Inyecta la animación del spinner una sola vez
@@ -124,7 +118,6 @@ export default function App() {
         document.head.appendChild(s);
     }, []);
 
-    // Init por querystring
     useEffect(() => {
         const p = new URLSearchParams(location.search);
         if (p.get('lang')) setLang(p.get('lang'));
@@ -146,10 +139,8 @@ export default function App() {
         }
     }, [cfg, site]);
 
-    // Contenidos base por idioma
     const c = useMemo(() => getContent(lang), [lang]);
 
-    // Parche UI ES: "Contrata" → "Colaborador"
     const cc = useMemo(() => {
         if (lang !== 'es' || !c) return c;
         try {
@@ -165,7 +156,6 @@ export default function App() {
         }
     }, [c, lang]);
 
-    // Textos del check según idioma global
     const tAck = lang === 'es'
         ? {
             title: 'Declaraciones obligatorias',
@@ -199,9 +189,39 @@ export default function App() {
     const brand = useMemo(() => (site && cfg?.sites?.[site]?.brand ? cfg.sites[site].brand : cfg?.brand ?? null), [cfg, site]);
     useEffect(() => { if (brand?.primary) document.documentElement.style.setProperty('--brand', brand.primary); }, [brand?.primary]);
 
+    // ===== Resolución de POLÍTICAS (soporta array "policies" o "policy" único) =====
+    const policies = useMemo(() => {
+        const siteCfg = site ? cfg?.sites?.[site] : null;
+        const raw = siteCfg?.policies ?? cfg?.policies ?? null;
+        let list;
+        if (Array.isArray(raw)) {
+            list = raw;
+        } else {
+            // Retrocompatibilidad: una sola política en "policy"
+            const single = siteCfg?.policy ?? cfg?.policy;
+            list = single ? [single] : [];
+        }
+        return list.map((p, i) => {
+            const id = p.id ?? `policy${i}`;
+            const title = p.title?.[lang] ?? p.title?.['es'] ?? (lang === 'es' ? 'Política' : 'Policy');
+            const urlRaw = typeof p.url === 'string' ? p.url : (p.url?.[lang] ?? p.url?.['es'] ?? '');
+            const url = urlRaw ? abs(urlRaw) : '';
+            const mustRead = !!p.mustScroll;
+            return { id, title, url, mustRead };
+        }).filter((p) => p.url);
+    }, [cfg, site, lang]);
+
+    const handlePolicyScroll = (id) => (e) => {
+        const el = e.currentTarget;
+        if (!el) return;
+        const reachedEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+        if (reachedEnd) markPolicyRead(id);
+    };
+
     const startType = (t) => {
         setType(t); setRoute('form'); setExistingRecord(null); setAckExtra(false);
-        setErrors({}); setShowPolicy(false); setPolicyRead(false); setBanner(null);
+        setErrors({}); setBanner(null);
+        setPolicyOk({}); setPolicyShow({}); setPolicyRead({});
     };
 
     async function downloadExistingCertificate(record) {
@@ -246,30 +266,22 @@ export default function App() {
         };
 
         const siteCfg = site ? cfg.sites?.[site] : null;
-        const policyCfg = siteCfg?.policy ?? cfg?.policy;
-        // url puede ser string o { es, en, ... }
-        const policyUrl =
-            typeof policyCfg?.url === 'string'
-                ? policyCfg.url
-                : (policyCfg?.url?.[lang] ?? policyCfg?.url?.['es'] ?? '');
         const sitePrivacyCfg = siteCfg?.privacy ?? cfg?.privacy;
         const privacyRequired = (sitePrivacyCfg?.mustAcknowledge ?? true);
         const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email ?? '');
-
-        // Validación general del documento (DNI/NIE/pasaporte internacional)
         const idCheck = validateIdDocument(data.idDoc, lang);
 
-        // === Recogemos TODOS los errores para resaltarlos en rojo ===
         const newErrors = {};
         if (!data.name) newErrors.name = true;
         if (!data.idDoc) newErrors.idDoc = true;
-        else if (!idCheck.valid) newErrors.idDoc = idCheck.message; // inválido -> rojo con motivo
+        else if (!idCheck.valid) newErrors.idDoc = idCheck.message;
         if (!data.company) newErrors.company = true;
         if (!data.email) newErrors.email = 'empty';
         else if (!emailOk) newErrors.email = 'format';
         if (privacyRequired && !privacyOk) newErrors.privacyOk = true;
         if (!ackExtra) newErrors.ackExtra = true;
-        if (policyUrl && !policyOk) newErrors.policyOk = true;
+        // Cada política visible debe estar aceptada
+        policies.forEach((p) => { if (!policyOk[p.id]) newErrors[`policy_${p.id}`] = true; });
 
         if (Object.keys(newErrors).length > 0) {
             setErrors(newErrors);
@@ -283,9 +295,7 @@ export default function App() {
         setErrors({});
         setBanner(null);
 
-        // Normaliza el documento antes de guardar (mayúsculas, sin espacios/guiones)
         data.idDoc = String(data.idDoc || '').trim().toUpperCase().replace(/[\s-]/g, '');
-        // Si el documento parece un DNI/NIE con letra dudosa, avisamos (sin bloquear)
         if (idCheck.level === 'warn' && idCheck.message) {
             setBanner({ type: 'warn', text: idCheck.message });
         }
@@ -293,7 +303,6 @@ export default function App() {
         setParticipant(data);
         localStorage.setItem('participant', JSON.stringify(data));
 
-        // Exención — Visitas: 1 año. Contratas: lo que diga config (o 12 por defecto)
         const validityMonths = (type === 'visita') ? 12 : (cfg?.registry?.months ?? 12);
         const apiBase = cfg?.registry?.apiBase;
         const apiKey = cfg?.registry?.apiKey;
@@ -358,7 +367,6 @@ export default function App() {
             a.href = url; a.download = `certificado-${id}.pdf`; a.click();
             URL.revokeObjectURL(url);
 
-            // Registro remoto (Google Apps Script)
             try {
                 if (cfg?.registry?.apiBase) {
                     upsertRemote({
@@ -413,29 +421,10 @@ export default function App() {
     const srcFbk = type ? fallbackVideos?.[type]?.[lang] : '';
 
     const videoUrl = srcCfg ?? srcFbk ?? '';
-    const mobileVideoUrl = type
-        ? (isMp4(srcCfg) ? srcCfg : (srcFbk || ''))
-        : '';
+    const mobileVideoUrl = type ? (isMp4(srcCfg) ? srcCfg : (srcFbk || '')) : '';
 
     const subTracks = tracks(type, lang, enabledLangs);
     const brandLogo = brand?.logo ? (brand.logo.startsWith('http') ? brand.logo : abs(brand.logo)) : null;
-
-    // Política
-    const policyCfg = siteCfg?.policy ?? cfg?.policy;
-    const policyTitle = policyCfg?.title?.[lang] ?? policyCfg?.title?.['es'] ?? cc?.policy?.header ?? 'Política';
-    const policyUrlRaw =
-        typeof policyCfg?.url === 'string'
-            ? policyCfg.url
-            : (policyCfg?.url?.[lang] ?? policyCfg?.url?.['es'] ?? '');
-    const policyUrlAbs = policyUrlRaw ? abs(policyUrlRaw) : '';
-    const policyMustRead = !!(policyCfg?.mustScroll);
-
-    const handlePolicyScroll = (e) => {
-        const el = e.currentTarget;
-        if (!el) return;
-        const reachedEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
-        if (reachedEnd && !policyRead) setPolicyRead(true);
-    };
 
     // GDPR
     const sitePrivacyCfg = siteCfg?.privacy ?? cfg?.privacy;
@@ -445,7 +434,6 @@ export default function App() {
             : (sitePrivacyCfg?.url?.[lang] ?? sitePrivacyCfg?.url?.['es'] ?? '');
     const privacyUrlAbs = privacyUrlRaw ? abs(privacyUrlRaw) : '';
 
-    // Banner reutilizable
     const Banner = () => {
         if (!banner) return null;
         const palette = banner.type === 'error'
@@ -461,12 +449,129 @@ export default function App() {
             }}>
                 <span>{banner.type === 'error' ? '⛔' : banner.type === 'warn' ? '⚠️' : 'ℹ️'}</span>
                 <span style={{ flex: 1 }}>{banner.text}</span>
-                <button
-                    type="button"
-                    onClick={() => setBanner(null)}
+                <button type="button" onClick={() => setBanner(null)}
                     style={{ background: 'transparent', border: 'none', color: palette.fg, cursor: 'pointer', fontSize: 16, lineHeight: 1 }}
-                    aria-label={lang === 'es' ? 'Cerrar aviso' : 'Dismiss'}
-                >×</button>
+                    aria-label={lang === 'es' ? 'Cerrar aviso' : 'Dismiss'}>×</button>
+            </div>
+        );
+    };
+
+    // ===== Render de UNA política (reutilizable para las N políticas) =====
+    const renderPolicy = (p) => {
+        const errKey = `policy_${p.id}`;
+        const isErr = !!errors[errKey];
+        const accepted = !!policyOk[p.id];
+        const read = !!policyRead[p.id];
+        const show = !!policyShow[p.id];
+        const lockedByRead = p.mustRead && !read;
+
+        return (
+            <div key={p.id} style={{ display: 'grid', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button
+                        type="button"
+                        className="btn btn-outline"
+                        onClick={() => togglePolicyShow(p.id)}
+                    >
+                        {show
+                            ? (lang === 'es' ? 'Ocultar documento' : 'Hide document')
+                            : (lang === 'es' ? 'Abrir documento' : 'Open document')}
+                    </button>
+                    <label
+                        data-error={isErr ? 'true' : undefined}
+                        title={lockedByRead
+                            ? (lang === 'es' ? 'Lee el documento completo para poder aceptarlo.' : 'Read the full document to accept it.')
+                            : undefined}
+                        style={{
+                            display: 'flex', gap: 8, alignItems: 'center',
+                            padding: (isErr || accepted) ? 6 : 0, borderRadius: 6,
+                            opacity: lockedByRead ? 0.55 : 1,
+                            cursor: lockedByRead ? 'not-allowed' : 'pointer',
+                            ...(isErr ? ERR_STYLE : (accepted ? OK_STYLE : {}))
+                        }}
+                    >
+                        <input
+                            type="checkbox"
+                            checked={accepted}
+                            disabled={lockedByRead}
+                            onChange={(e) => { setPolicyAccept(p.id, e.target.checked); clearError(errKey); }}
+                        />
+                        <span>{p.title}</span>
+                        {accepted && <span style={{ color: '#16a34a', fontWeight: 700 }}>✓</span>}
+                    </label>
+                </div>
+
+                {lockedByRead && (
+                    <div style={{ fontSize: 13, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '6px 10px' }}>
+                        {lang === 'es'
+                            ? '📖 Debes abrir y leer el documento hasta el final para poder aceptarlo.'
+                            : '📖 You must open and read the document to the end before you can accept it.'}
+                    </div>
+                )}
+                {p.mustRead && read && !accepted && (
+                    <div style={{ fontSize: 13, color: '#16a34a' }}>
+                        {lang === 'es'
+                            ? '✓ Documento leído. Ya puedes marcar la casilla de aceptación.'
+                            : '✓ Document read. You can now tick the acceptance box.'}
+                    </div>
+                )}
+                {isErr && <div style={ERR_TEXT}>{lang === 'es' ? 'Debes leer y aceptar este documento para continuar.' : 'You must read and accept this document to continue.'}</div>}
+
+                {show && (
+                    <div style={{ marginTop: 4 }}>
+                        {isMobile() ? (
+                            <a
+                                href={p.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => markPolicyRead(p.id)}
+                                style={{
+                                    display: 'flex', alignItems: 'center', gap: 12,
+                                    textDecoration: 'none', color: '#0f172a',
+                                    border: '1px solid #e2e8f0', borderRadius: 12,
+                                    padding: '16px', background: '#f8fafc'
+                                }}
+                            >
+                                <span style={{ fontSize: 30 }}>📄</span>
+                                <span style={{ display: 'grid', gap: 2 }}>
+                                    <strong>{p.title}</strong>
+                                    <span style={{ fontSize: 13, color: '#2563eb' }}>
+                                        {lang === 'es' ? 'Toca para abrir el documento (PDF)' : 'Tap to open the document (PDF)'}
+                                    </span>
+                                </span>
+                            </a>
+                        ) : (
+                            <div
+                                onScroll={handlePolicyScroll(p.id)}
+                                style={{ height: '70vh', maxHeight: 640, overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: 8 }}
+                            >
+                                <iframe
+                                    src={`${p.url}#toolbar=1&view=FitH`}
+                                    title={p.title}
+                                    style={{ width: '100%', height: 1400, border: 'none', display: 'block' }}
+                                />
+                            </div>
+                        )}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+                            <div style={{ fontSize: 12, color: '#64748b' }}>
+                                {lang === 'es' ? '¿No se ve el documento? ' : 'Cannot see the document? '}
+                                <a href={p.url} target="_blank" rel="noopener noreferrer" onClick={() => markPolicyRead(p.id)}>
+                                    {lang === 'es' ? 'Ábrelo en una pestaña nueva.' : 'Open it in a new tab.'}
+                                </a>
+                            </div>
+                            {lockedByRead && (
+                                <button
+                                    type="button"
+                                    className="btn btn-outline"
+                                    style={{ fontSize: 13 }}
+                                    onClick={() => markPolicyRead(p.id)}
+                                >
+                                    {lang === 'es' ? 'He leído el documento' : 'I have read the document'}
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                )}
             </div>
         );
     };
@@ -533,7 +638,6 @@ export default function App() {
                 <div style={{ marginTop: 24, display: 'grid', gap: 16 }}>
                     <Banner />
 
-                    {/* Exención si hay registro válido */}
                     {existingRecord && (
                         <section className="card" style={{ border: '1px solid #22c55e55', background: '#ecfdf5' }}>
                             <h3 style={{ fontSize: 18, fontWeight: 700, color: '#166534', marginBottom: 8 }}>
@@ -634,7 +738,7 @@ export default function App() {
                             )}
                         </Field>
 
-                        {/* GDPR (sin previsualización: solo botón que abre en pestaña) */}
+                        {/* GDPR (sin previsualización) */}
                         <div style={{ display: 'grid', gap: 8 }}>
                             {privacyUrlAbs && (
                                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -689,120 +793,8 @@ export default function App() {
                             {errors.ackExtra && <div style={ERR_TEXT}>{tAck.mustAck}</div>}
                         </div>
 
-                        {/* Política (CON previsualización del PDF embebido y lectura obligatoria) */}
-                        {policyUrlAbs && (
-                            <div style={{ display: 'grid', gap: 8 }}>
-                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                                    <button
-                                        type="button"
-                                        className="btn btn-outline"
-                                        onClick={() => setShowPolicy((v) => !v)}
-                                    >
-                                        {showPolicy
-                                            ? (lang === 'es' ? 'Ocultar política' : 'Hide policy')
-                                            : (lang === 'es' ? 'Abrir política' : 'Open policy')}
-                                    </button>
-                                    <label
-                                        data-error={errors.policyOk ? 'true' : undefined}
-                                        title={policyMustRead && !policyRead
-                                            ? (lang === 'es' ? 'Lee la política completa para poder aceptarla.' : 'Read the full policy to accept it.')
-                                            : undefined}
-                                        style={{
-                                            display: 'flex', gap: 8, alignItems: 'center',
-                                            padding: (errors.policyOk || policyOk) ? 6 : 0,
-                                            borderRadius: 6,
-                                            opacity: (policyMustRead && !policyRead) ? 0.55 : 1,
-                                            cursor: (policyMustRead && !policyRead) ? 'not-allowed' : 'pointer',
-                                            ...(errors.policyOk ? ERR_STYLE : (policyOk ? OK_STYLE : {}))
-                                        }}
-                                    >
-                                        <input
-                                            type="checkbox"
-                                            checked={policyOk}
-                                            disabled={policyMustRead && !policyRead}
-                                            onChange={(e) => { setPolicyOk(e.target.checked); clearError('policyOk'); }}
-                                        />
-                                        <span>{policyTitle}</span>
-                                        {policyOk && <span style={{ color: '#16a34a', fontWeight: 700 }}>✓</span>}
-                                    </label>
-                                </div>
-
-                                {policyMustRead && !policyRead && (
-                                    <div style={{ fontSize: 13, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '6px 10px' }}>
-                                        {lang === 'es'
-                                            ? '📖 Debes abrir y leer la política hasta el final para poder aceptarla.'
-                                            : '📖 You must open and read the policy to the end before you can accept it.'}
-                                    </div>
-                                )}
-                                {policyMustRead && policyRead && !policyOk && (
-                                    <div style={{ fontSize: 13, color: '#16a34a' }}>
-                                        {lang === 'es'
-                                            ? '✓ Documento leído. Ya puedes marcar la casilla de aceptación.'
-                                            : '✓ Document read. You can now tick the acceptance box.'}
-                                    </div>
-                                )}
-                                {errors.policyOk && <div style={ERR_TEXT}>{lang === 'es' ? 'Debes leer y aceptar la Política para continuar.' : 'You must read and accept the Policy to continue.'}</div>}
-
-                                {showPolicy && (
-                                    <div style={{ marginTop: 4 }}>
-                                        {isMobile() ? (
-                                            // MÓVIL: tarjeta "tocar para abrir" (usa el visor nativo del móvil)
-                                            <a
-                                                href={policyUrlAbs}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                onClick={() => setPolicyRead(true)}
-                                                style={{
-                                                    display: 'flex', alignItems: 'center', gap: 12,
-                                                    textDecoration: 'none', color: '#0f172a',
-                                                    border: '1px solid #e2e8f0', borderRadius: 12,
-                                                    padding: '16px', background: '#f8fafc'
-                                                }}
-                                            >
-                                                <span style={{ fontSize: 30 }}>📄</span>
-                                                <span style={{ display: 'grid', gap: 2 }}>
-                                                    <strong>{policyTitle}</strong>
-                                                    <span style={{ fontSize: 13, color: '#2563eb' }}>
-                                                        {lang === 'es' ? 'Toca para abrir el documento (PDF)' : 'Tap to open the document (PDF)'}
-                                                    </span>
-                                                </span>
-                                            </a>
-                                        ) : (
-                                            // ESCRITORIO: iframe embebido con detección de scroll
-                                            <div
-                                                onScroll={handlePolicyScroll}
-                                                style={{ height: '70vh', maxHeight: 640, overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: 8 }}
-                                            >
-                                                <iframe
-                                                    src={`${policyUrlAbs}#toolbar=1&view=FitH`}
-                                                    title={policyTitle}
-                                                    style={{ width: '100%', height: 1400, border: 'none', display: 'block' }}
-                                                />
-                                            </div>
-                                        )}
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
-                                            <div style={{ fontSize: 12, color: '#64748b' }}>
-                                                {lang === 'es' ? '¿No se ve el documento? ' : 'Cannot see the document? '}
-                                                <a href={policyUrlAbs} target="_blank" rel="noopener noreferrer"
-                                                    onClick={() => setPolicyRead(true)}>
-                                                    {lang === 'es' ? 'Ábrelo en una pestaña nueva.' : 'Open it in a new tab.'}
-                                                </a>
-                                            </div>
-                                            {policyMustRead && !policyRead && (
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-outline"
-                                                    style={{ fontSize: 13 }}
-                                                    onClick={() => setPolicyRead(true)}
-                                                >
-                                                    {lang === 'es' ? 'He leído la política' : 'I have read the policy'}
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        )}
+                        {/* POLÍTICAS (una o varias): cada una con previsualización + lectura + aceptación */}
+                        {policies.map((p) => renderPolicy(p))}
 
                         <button
                             className="btn"
